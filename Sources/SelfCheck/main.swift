@@ -46,6 +46,18 @@ if case let .some(.some(img)) = thumb {
 } else { check(false, "thumbnail: fixture -> image") }
 check(garbageThumb == .some(nil), "thumbnail: garbage -> nil")
 
+// Still image for the system wallpaper / lock screen
+let stillDir = dir.appendingPathComponent("stills")
+var still: URL??, garbageStill: URL??
+Task { still = .some(await VideoLibrary.stillImage(for: fixture, in: stillDir)) }
+Task { garbageStill = .some(await VideoLibrary.stillImage(for: garbage, in: stillDir)) }
+spinMainRunLoop(seconds: 10) { still != nil && garbageStill != nil }
+if case let .some(.some(file)) = still {
+    check(file.pathExtension == "jpg" && file.lastPathComponent.hasPrefix("red-2s"), "still: named after video, got \(file.lastPathComponent)")
+    check(NSImage(contentsOf: file) != nil, "still: readable image")
+} else { check(false, "still: fixture -> file") }
+check(garbageStill == .some(nil), "still: garbage -> nil")
+
 // FolderWatcher
 var fired = false, firedOnMain = false
 let watcher = FolderWatcher(url: dir) { fired = true; firedOnMain = Thread.isMainThread }

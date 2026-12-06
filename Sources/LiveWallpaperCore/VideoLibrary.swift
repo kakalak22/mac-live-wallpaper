@@ -1,4 +1,5 @@
 import AVFoundation
+import ImageIO
 import UniformTypeIdentifiers
 
 public enum VideoLibrary {
@@ -27,6 +28,19 @@ public enum VideoLibrary {
         let time = CMTimeMinimum(CMTime(seconds: 1, preferredTimescale: 600),
                                  CMTimeMultiplyByRatio(duration, multiplier: 1, divisor: 2))
         return try? await generator.image(at: time).image
+    }
+
+    /// Writes a 4K-wide JPEG still of `url` into `dir` (for the system wallpaper and lock screen) and returns it.
+    /// The name includes the video's modification time: macOS caches wallpapers by path, so a replaced video needs a new file.
+    public static func stillImage(for url: URL, in dir: URL) async -> URL? {
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+        let file = dir.appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)-\(Int(modified.timeIntervalSince1970)).jpg")
+        if FileManager.default.fileExists(atPath: file.path) { return file }
+        guard let image = await thumbnail(for: url, maxPixelWidth: 3840) else { return nil }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        guard let dest = CGImageDestinationCreateWithURL(file as CFURL, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? file : nil
     }
 
     /// False for unreadable or half-written files, so a bad pick never replaces the current wallpaper.
