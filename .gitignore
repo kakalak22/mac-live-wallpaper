@@ -2,3 +2,6 @@
 .DS_Store
 .superpowers/
 build/
+wallpaper-tasks/
+.agent-worktrees/
+.agent-runs/

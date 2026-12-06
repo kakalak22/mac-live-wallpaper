@@ -1,0 +1,6 @@
+# crewai-workflow config (see ../crewai-workflow/README.md). Used by scripts/make-wallpaper.sh.
+[[quality_gate]]
+run = ["swift", "build"]
+
+[worktree]
+generated_paths = [".build/"]
