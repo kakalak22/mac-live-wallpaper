@@ -33,6 +33,7 @@ File mới thêm vào thư mục **chỉ hiện trong menu**, không tự trở 
 
 - Mỗi màn hình có một cửa sổ không viền ở level `desktopWindow`: nằm dưới icon Finder, không nhận chuột, hiện ở mọi Space. Cắm hoặc rút màn hình ngoài thì các cửa sổ được tạo lại.
 - Video phát bằng `AVPlayerLooper`, tắt tiếng, giải mã bằng phần cứng (khoảng 2% CPU với video 4K).
+- Mỗi khi đổi video, app lưu một khung hình vào `~/Library/Application Support/LiveWallpaper/Stills/` và đặt làm **hình nền hệ thống**. Mission Control và màn hình khoá dùng hình nền này (chúng không hiện được cửa sổ video), nên sẽ thấy ảnh tĩnh của video thay vì hình nền cũ. macOS chỉ cho đặt hình nền của desktop (Space) đang hiện, nên các desktop khác được cập nhật khi bạn chuyển sang lần đầu.
 - Tự dừng khi: cửa sổ bị che hết, màn hình tắt, chạy pin (nếu bật tuỳ chọn).
 
 ## Phát triển
@@ -44,4 +45,4 @@ swift run LiveWallpaper  # chạy bản debug, không cần đóng gói
 
 ## Chưa làm
 
-Màn hình khoá, ảnh tĩnh cho Mission Control, hình nền web/shader, tự đổi video theo giờ, xem trước dạng video chuyển động, phát hành cho người khác.
+Video chuyển động trên màn hình khoá (macOS không có API, chỉ hiện ảnh tĩnh), hình nền web/shader, tự đổi video theo giờ, xem trước dạng video chuyển động, phát hành cho người khác.

@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var watcher: FolderWatcher?
     private let library = LibraryModel()
     private var libraryWindow: NSWindow?
+    private var currentStill: URL?
     private var libraryFolder: URL {
         get { UserDefaults.standard.string(forKey: "libraryFolder").map { URL(fileURLWithPath: $0) } ?? VideoLibrary.defaultFolder }
         set { UserDefaults.standard.set(newValue.path, forKey: "libraryFolder") }
@@ -43,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(self, selector: #selector(screensSlept), name: NSWorkspace.screensDidSleepNotification, object: nil)
         ws.addObserver(self, selector: #selector(screensWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        // macOS only lets an app set the wallpaper of the Space currently shown, so re-apply on every Space switch.
+        ws.addObserver(self, selector: #selector(applyStill), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         // Re-check playback whenever the Mac switches between AC power and battery.
         if let src = IOPSNotificationCreateRunLoopSource({ ctx in
             Unmanaged<AppDelegate>.fromOpaque(ctx!).takeUnretainedValue().updatePlayback()
@@ -104,6 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                    name: NSWindow.didChangeOcclusionStateNotification, object: w)
             return w
         }
+        applyStill()
         updatePlayback()
     }
 
@@ -114,6 +118,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         UserDefaults.standard.set(url.path, forKey: "videoPath")
         rebuildMenu()
         updatePlayback()
+        Task { @MainActor in
+            let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("LiveWallpaper/Stills")
+            let still = await VideoLibrary.stillImage(for: url, in: dir)
+            guard UserDefaults.standard.string(forKey: "videoPath") == url.path else { return } // a newer pick won
+            currentStill = still
+            applyStill()
+        }
+    }
+
+    /// Mirror the video as the system wallpaper, which Mission Control and the lock screen show
+    /// (neither can show a live window).
+    @objc private func applyStill() {
+        guard let still = currentStill else { return }
+        let options: [NSWorkspace.DesktopImageOptionKey: Any] = [
+            .imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, .allowClipping: true]
+        for screen in NSScreen.screens where NSWorkspace.shared.desktopImageURL(for: screen) != still {
+            try? NSWorkspace.shared.setDesktopImageURL(still, for: screen, options: options)
+        }
     }
 
     /// Play only when it can be seen and it's cheap: not paused, screens awake, some window visible, not on battery (unless allowed).
