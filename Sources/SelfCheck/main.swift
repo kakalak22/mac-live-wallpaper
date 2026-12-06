@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import LiveWallpaperCore
 
 /// Keep top-level code synchronous (no `await`): async top-level code runs inside a main-queue block,
@@ -32,6 +32,19 @@ Task { playable = await VideoLibrary.isPlayable(garbage) }
 spinMainRunLoop(seconds: 10) { playable != nil }
 check(playable == false, "isPlayable: garbage -> false")
 check(VideoLibrary.defaultFolder.path.hasSuffix("Movies/LiveWallpaper"), "default folder")
+
+// Thumbnails
+let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/red-2s.mp4")
+var thumb: CGImage??, garbageThumb: CGImage??
+Task { thumb = .some(await VideoLibrary.thumbnail(for: fixture, maxPixelWidth: 32)) }
+Task { garbageThumb = .some(await VideoLibrary.thumbnail(for: garbage, maxPixelWidth: 32)) }
+spinMainRunLoop(seconds: 10) { thumb != nil && garbageThumb != nil }
+if case let .some(.some(img)) = thumb {
+    check(img.width <= 32 && img.width > 0, "thumbnail: width capped at 32, got \(img.width)")
+    let rgb = NSBitmapImageRep(cgImage: img).colorAt(x: img.width / 2, y: img.height / 2)!.usingColorSpace(.sRGB)!
+    check(rgb.redComponent > 0.8 && rgb.greenComponent < 0.3, "thumbnail: red frame, got \(rgb)")
+} else { check(false, "thumbnail: fixture -> image") }
+check(garbageThumb == .some(nil), "thumbnail: garbage -> nil")
 
 // FolderWatcher
 var fired = false, firedOnMain = false

@@ -8,6 +8,6 @@ let package = Package(
         .target(name: "LiveWallpaperCore"),
         .executableTarget(name: "LiveWallpaper", dependencies: ["LiveWallpaperCore"]),
         // No Xcode on this machine, so no XCTest/swift-testing: checks run as `swift run SelfCheck`.
-        .executableTarget(name: "SelfCheck", dependencies: ["LiveWallpaperCore"]),
+        .executableTarget(name: "SelfCheck", dependencies: ["LiveWallpaperCore"], exclude: ["Fixtures"]),
     ]
 )
