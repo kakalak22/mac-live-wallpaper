@@ -1,9 +1,9 @@
 import AppKit
 import AVFoundation
 import IOKit.ps
-import UniformTypeIdentifiers
+import LiveWallpaperCore
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let player = AVQueuePlayer()
     private var looper: AVPlayerLooper?
     private var windows: [NSWindow] = []
@@ -12,6 +12,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let batteryItem = NSMenuItem(title: "Dừng khi chạy pin", action: #selector(toggleBattery), keyEquivalent: "")
     private var userPaused = false
     private var screensAsleep = false
+    private let menu = NSMenu()
+    private var watcher: FolderWatcher?
+    private var libraryFolder: URL {
+        get { UserDefaults.standard.string(forKey: "libraryFolder").map { URL(fileURLWithPath: $0) } ?? VideoLibrary.defaultFolder }
+        set { UserDefaults.standard.set(newValue.path, forKey: "libraryFolder") }
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         UserDefaults.standard.register(defaults: ["pauseOnBattery": true])
@@ -20,14 +26,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "play.rectangle", accessibilityDescription: "Live Wallpaper")
-        let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "Chọn video…", action: #selector(chooseVideo), keyEquivalent: "o"))
-        menu.addItem(pauseItem)
-        menu.addItem(batteryItem)
-        menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Thoát", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        menu.items.forEach { if $0.action != #selector(NSApplication.terminate(_:)) { $0.target = self } }
+        menu.delegate = self
         statusItem.menu = menu
+        watchLibrary()
 
         rebuildWindows()
         NotificationCenter.default.addObserver(self, selector: #selector(rebuildWindows),
@@ -44,8 +45,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if let path = UserDefaults.standard.string(forKey: "videoPath"), FileManager.default.fileExists(atPath: path) {
             play(URL(fileURLWithPath: path))
-        } else {
-            chooseVideo()
+        } else if let first = VideoLibrary.videos(in: libraryFolder).first {
+            switchTo(first)
         }
     }
 
@@ -94,11 +95,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         batteryItem.state = pauseOnBattery ? .on : .off
     }
 
-    @objc private func chooseVideo() {
+    // MARK: Library
+
+    private func watchLibrary() {
+        try? FileManager.default.createDirectory(at: libraryFolder, withIntermediateDirectories: true)
+        watcher = FolderWatcher(url: libraryFolder) { [weak self] in self?.rebuildMenu() }
+        rebuildMenu()
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) { rebuildMenu() }
+
+    private func rebuildMenu() {
+        menu.removeAllItems()
+        let current = UserDefaults.standard.string(forKey: "videoPath").map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() }
+        let videos = VideoLibrary.videos(in: libraryFolder)
+        if videos.isEmpty { menu.addItem(NSMenuItem(title: "(Thư mục trống)", action: nil, keyEquivalent: "")) }
+        for url in videos {
+            let item = NSMenuItem(title: url.lastPathComponent, action: #selector(pickVideo(_:)), keyEquivalent: "")
+            item.representedObject = url
+            item.state = url.resolvingSymlinksInPath() == current ? .on : .off
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Mở thư mục", action: #selector(openFolder), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Chọn thư mục…", action: #selector(chooseFolder), keyEquivalent: ""))
+        menu.addItem(.separator())
+        menu.addItem(pauseItem)
+        menu.addItem(batteryItem)
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Thoát", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.items.forEach { if $0.action != #selector(NSApplication.terminate(_:)) { $0.target = self } }
+    }
+
+    @objc private func pickVideo(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL { switchTo(url) }
+    }
+
+    /// Only replace the current wallpaper with a file that actually plays (not half-written or broken).
+    private func switchTo(_ url: URL) {
+        Task { @MainActor in
+            if await VideoLibrary.isPlayable(url) { play(url) } else { NSSound.beep() }
+        }
+    }
+
+    @objc private func openFolder() { NSWorkspace.shared.open(libraryFolder) }
+
+    @objc private func chooseFolder() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie]
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.directoryURL = libraryFolder
         NSApp.activate(ignoringOtherApps: true)
-        if panel.runModal() == .OK, let url = panel.url { play(url) }
+        if panel.runModal() == .OK, let url = panel.url {
+            libraryFolder = url
+            watchLibrary()
+        }
     }
 
     @objc private func toggleBattery() {
