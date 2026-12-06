@@ -1,0 +1,117 @@
+import AppKit
+import AVFoundation
+import IOKit.ps
+import UniformTypeIdentifiers
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let player = AVQueuePlayer()
+    private var looper: AVPlayerLooper?
+    private var windows: [NSWindow] = []
+    private var statusItem: NSStatusItem!
+    private let pauseItem = NSMenuItem(title: "Tạm dừng", action: #selector(togglePause), keyEquivalent: "p")
+    private let batteryItem = NSMenuItem(title: "Dừng khi chạy pin", action: #selector(toggleBattery), keyEquivalent: "")
+    private var userPaused = false
+    private var screensAsleep = false
+
+    func applicationDidFinishLaunching(_ note: Notification) {
+        UserDefaults.standard.register(defaults: ["pauseOnBattery": true])
+        player.isMuted = true
+        player.preventsDisplaySleepDuringVideoPlayback = false // let the Mac sleep as usual
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem.button?.image = NSImage(systemSymbolName: "play.rectangle", accessibilityDescription: "Live Wallpaper")
+        let menu = NSMenu()
+        menu.addItem(NSMenuItem(title: "Chọn video…", action: #selector(chooseVideo), keyEquivalent: "o"))
+        menu.addItem(pauseItem)
+        menu.addItem(batteryItem)
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Thoát", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.items.forEach { if $0.action != #selector(NSApplication.terminate(_:)) { $0.target = self } }
+        statusItem.menu = menu
+
+        rebuildWindows()
+        NotificationCenter.default.addObserver(self, selector: #selector(rebuildWindows),
+                                               name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        let ws = NSWorkspace.shared.notificationCenter
+        ws.addObserver(self, selector: #selector(screensSlept), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        ws.addObserver(self, selector: #selector(screensWoke), name: NSWorkspace.screensDidWakeNotification, object: nil)
+        // Re-check playback whenever the Mac switches between AC power and battery.
+        if let src = IOPSNotificationCreateRunLoopSource({ ctx in
+            Unmanaged<AppDelegate>.fromOpaque(ctx!).takeUnretainedValue().updatePlayback()
+        }, Unmanaged.passUnretained(self).toOpaque())?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), src, .defaultMode)
+        }
+
+        if let path = UserDefaults.standard.string(forKey: "videoPath"), FileManager.default.fileExists(atPath: path) {
+            play(URL(fileURLWithPath: path))
+        } else {
+            chooseVideo()
+        }
+    }
+
+    /// One borderless window per screen, at desktop level: below Finder's icons, above nothing.
+    @objc private func rebuildWindows() {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        windows.forEach { $0.orderOut(nil) }
+        windows = NSScreen.screens.map { screen in
+            let w = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            w.level = NSWindow.Level(Int(CGWindowLevelForKey(.desktopWindow)))
+            w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+            w.ignoresMouseEvents = true
+            w.isReleasedWhenClosed = false
+            w.backgroundColor = .black
+            let view = NSView()
+            let layer = AVPlayerLayer(player: player)
+            layer.videoGravity = .resizeAspectFill
+            view.layer = layer
+            view.wantsLayer = true
+            w.contentView = view
+            w.setFrame(screen.frame, display: true)
+            w.orderFront(nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(updatePlayback),
+                                                   name: NSWindow.didChangeOcclusionStateNotification, object: w)
+            return w
+        }
+        updatePlayback()
+    }
+
+    private func play(_ url: URL) {
+        looper?.disableLooping()
+        player.removeAllItems()
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+        UserDefaults.standard.set(url.path, forKey: "videoPath")
+        updatePlayback()
+    }
+
+    /// Play only when it can be seen and it's cheap: not paused, screens awake, some window visible, not on battery (unless allowed).
+    @objc private func updatePlayback() {
+        let visible = windows.contains { $0.occlusionState.contains(.visible) }
+        let onBattery = (IOPSGetProvidingPowerSourceType(nil)?.takeUnretainedValue() as String?) == kIOPMBatteryPowerKey
+        let pauseOnBattery = UserDefaults.standard.bool(forKey: "pauseOnBattery")
+        let shouldPlay = looper != nil && !userPaused && !screensAsleep && visible && !(onBattery && pauseOnBattery)
+        shouldPlay ? player.play() : player.pause()
+        pauseItem.title = userPaused ? "Tiếp tục" : "Tạm dừng"
+        batteryItem.state = pauseOnBattery ? .on : .off
+    }
+
+    @objc private func chooseVideo() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie]
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, let url = panel.url { play(url) }
+    }
+
+    @objc private func toggleBattery() {
+        UserDefaults.standard.set(!UserDefaults.standard.bool(forKey: "pauseOnBattery"), forKey: "pauseOnBattery")
+        updatePlayback()
+    }
+    @objc private func togglePause() { userPaused.toggle(); updatePlayback() }
+    @objc private func screensSlept() { screensAsleep = true; updatePlayback() }
+    @objc private func screensWoke() { screensAsleep = false; updatePlayback() }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory) // menu bar only, no Dock icon
+app.run()
