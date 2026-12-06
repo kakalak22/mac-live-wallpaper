@@ -2,25 +2,41 @@
 
 Hình nền video động cho macOS, chạy trên thanh menu (không có icon Dock).
 
-## Chạy
+## Cài đặt
 
 ```bash
-swift run -c release
+scripts/build-app.sh --install
 ```
 
-Lần đầu app sẽ hỏi chọn video. Menu trên thanh menu (icon ▶︎):
+Lệnh này build bản release, đóng gói `LiveWallpaper.app` (ký ad-hoc, chỉ chạy trên máy này), copy vào `/Applications` rồi mở app. Chỉ cần Command Line Tools, không cần Xcode.
 
-- **Chọn video…** (⌘O): đổi video, app nhớ lựa chọn cho lần sau
-- **Tạm dừng / Tiếp tục** (⌘P)
-- **Dừng khi chạy pin**: mặc định bật
-- **Thoát** (⌘Q)
+## Thư viện video
+
+App đọc video từ một thư mục, mặc định là `~/Movies/LiveWallpaper`. Menu trên thanh menu (icon ▶︎):
+
+- **Danh sách video**: bấm tên video để đổi hình nền, video đang phát có dấu tích. Nếu file chưa phát được (đang ghi dở, bị hỏng), máy kêu bíp và giữ nguyên video cũ.
+- **Mở thư mục** / **Chọn thư mục…**
+- **Tạm dừng** / **Dừng khi chạy pin** (mặc định bật)
+- **Mở khi đăng nhập**
+- **Thoát**
+
+File mới thêm vào thư mục **chỉ hiện trong menu**, không tự trở thành hình nền. Vì vậy workflow tạo video (Codex, CrewAI…) chỉ cần ghi file `.mp4` vào `~/Movies/LiveWallpaper`.
+
+Định dạng nên dùng: HEVC (H.265) hoặc H.264, độ phân giải bằng màn hình, 30 fps. Không dùng GIF.
 
 ## Cách hoạt động
 
-- Mỗi màn hình có một cửa sổ không viền ở level `desktopWindow`: nằm dưới icon Finder, không nhận chuột, hiện ở mọi Space.
-- Video phát bằng `AVPlayerLooper`, tắt tiếng, có giải mã phần cứng.
+- Mỗi màn hình có một cửa sổ không viền ở level `desktopWindow`: nằm dưới icon Finder, không nhận chuột, hiện ở mọi Space. Cắm hoặc rút màn hình ngoài thì các cửa sổ được tạo lại.
+- Video phát bằng `AVPlayerLooper`, tắt tiếng, giải mã bằng phần cứng (khoảng 2% CPU với video 4K).
 - Tự dừng khi: cửa sổ bị che hết, màn hình tắt, chạy pin (nếu bật tuỳ chọn).
+
+## Phát triển
+
+```bash
+swift run SelfCheck      # kiểm tra tự động (không có XCTest khi thiếu Xcode)
+swift run LiveWallpaper  # chạy bản debug, không cần đóng gói
+```
 
 ## Chưa làm
 
-Màn hình khoá, ảnh tĩnh cho Mission Control, hình nền web/shader, mỗi màn hình một video riêng, đóng gói `.app`, tự chạy khi đăng nhập.
+Màn hình khoá, ảnh tĩnh cho Mission Control, hình nền web/shader, tự đổi video theo giờ, xem trước video, phát hành cho người khác.
