@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import IOKit.ps
 import LiveWallpaperCore
+import ServiceManagement
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let player = AVQueuePlayer()
@@ -122,6 +123,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(pauseItem)
         menu.addItem(batteryItem)
+        if Bundle.main.bundleIdentifier != nil { // only meaningful when running as LiveWallpaper.app
+            let login = NSMenuItem(title: "Mở khi đăng nhập", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
+            login.state = launchesAtLogin ? .on : .off
+            menu.addItem(login)
+        }
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Thoát", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         menu.items.forEach { if $0.action != #selector(NSApplication.terminate(_:)) { $0.target = self } }
@@ -149,6 +155,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if panel.runModal() == .OK, let url = panel.url {
             libraryFolder = url
             watchLibrary()
+        }
+    }
+
+    // MARK: Launch at login
+
+    private var launchAgentURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/LaunchAgents/com.kakalak22.LiveWallpaper.plist")
+    }
+
+    private var launchesAtLogin: Bool {
+        SMAppService.mainApp.status == .enabled || FileManager.default.fileExists(atPath: launchAgentURL.path)
+    }
+
+    @objc private func toggleLaunchAtLogin() {
+        if launchesAtLogin {
+            try? SMAppService.mainApp.unregister()
+            try? FileManager.default.removeItem(at: launchAgentURL)
+            return
+        }
+        do {
+            try SMAppService.mainApp.register()
+            if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        } catch {
+            // SMAppService can reject ad-hoc signed apps; a per-user LaunchAgent does the same job.
+            let plist: NSDictionary = ["Label": "com.kakalak22.LiveWallpaper",
+                                       "ProgramArguments": [Bundle.main.executablePath ?? ""],
+                                       "RunAtLoad": true]
+            try? FileManager.default.createDirectory(at: launchAgentURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if !plist.write(to: launchAgentURL, atomically: true) { NSSound.beep() }
         }
     }
 
