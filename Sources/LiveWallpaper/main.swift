@@ -61,7 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
             w.ignoresMouseEvents = true
             w.isReleasedWhenClosed = false
-            w.backgroundColor = .black
+            w.backgroundColor = .clear // transparent until a video plays, so an empty library shows the system wallpaper, not black
+            w.isOpaque = false
             let view = NSView()
             let layer = AVPlayerLayer(player: player)
             layer.videoGravity = .resizeAspectFill
