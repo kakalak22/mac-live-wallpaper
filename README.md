@@ -12,8 +12,13 @@ Lệnh này build bản release, đóng gói `LiveWallpaper.app` (ký ad-hoc, ch
 
 ## Thư viện video
 
-App đọc video từ một thư mục, mặc định là `~/Movies/LiveWallpaper`. Menu trên thanh menu (icon ▶︎):
+App đọc video từ một thư mục, mặc định là `~/Movies/LiveWallpaper`.
 
+**Cửa sổ Thư viện hình nền** hiện các video dưới dạng lưới ảnh xem trước. Bấm vào ảnh để đổi hình nền, video đang dùng có viền xanh. Mở cửa sổ bằng mục "Mở thư viện…" (⌘L) trên menu, hoặc mở lại app từ Spotlight/Launchpad. Cách thứ hai dùng được cả khi icon trên thanh menu bị tai thỏ che.
+
+Menu trên thanh menu (icon ▶︎):
+
+- **Mở thư viện…** (⌘L)
 - **Danh sách video**: bấm tên video để đổi hình nền, video đang phát có dấu tích. Nếu file chưa phát được (đang ghi dở, bị hỏng), máy kêu bíp và giữ nguyên video cũ.
 - **Mở thư mục** / **Chọn thư mục…**
 - **Tạm dừng** / **Dừng khi chạy pin** (mặc định bật)
@@ -39,4 +44,4 @@ swift run LiveWallpaper  # chạy bản debug, không cần đóng gói
 
 ## Chưa làm
 
-Màn hình khoá, ảnh tĩnh cho Mission Control, hình nền web/shader, tự đổi video theo giờ, xem trước video, phát hành cho người khác.
+Màn hình khoá, ảnh tĩnh cho Mission Control, hình nền web/shader, tự đổi video theo giờ, xem trước dạng video chuyển động, phát hành cho người khác.

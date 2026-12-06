@@ -3,6 +3,7 @@ import AVFoundation
 import IOKit.ps
 import LiveWallpaperCore
 import ServiceManagement
+import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let player = AVQueuePlayer()
@@ -15,6 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var screensAsleep = false
     private let menu = NSMenu()
     private var watcher: FolderWatcher?
+    private let library = LibraryModel()
+    private var libraryWindow: NSWindow?
     private var libraryFolder: URL {
         get { UserDefaults.standard.string(forKey: "libraryFolder").map { URL(fileURLWithPath: $0) } ?? VideoLibrary.defaultFolder }
         set { UserDefaults.standard.set(newValue.path, forKey: "libraryFolder") }
@@ -28,6 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "play.rectangle", accessibilityDescription: "Live Wallpaper")
         menu.delegate = self
+        library.onPick = { [weak self] in self?.switchTo($0) }
+        library.onOpenFolder = { [weak self] in self?.openFolder() }
+        library.onChooseFolder = { [weak self] in self?.chooseFolder() }
         statusItem.menu = menu
         watchLibrary()
 
@@ -48,7 +54,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             play(URL(fileURLWithPath: path))
         } else if let first = VideoLibrary.videos(in: libraryFolder).first {
             switchTo(first)
+        } else {
+            showLibrary() // nothing to play yet: show where videos go
         }
+    }
+
+    /// Opening the app again (Spotlight, Launchpad, `open`) shows the library, even if the menu bar icon is hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showLibrary()
+        return true
+    }
+
+    @objc private func showLibrary() {
+        if libraryWindow == nil {
+            let w = NSWindow(contentViewController: NSHostingController(rootView: LibraryView(model: library)))
+            w.title = "Thư viện hình nền"
+            w.setContentSize(NSSize(width: 720, height: 480))
+            w.isReleasedWhenClosed = false
+            w.center()
+            w.setFrameAutosaveName("LibraryWindow")
+            libraryWindow = w
+        }
+        rebuildMenu()
+        NSApp.activate(ignoringOtherApps: true)
+        libraryWindow?.makeKeyAndOrderFront(nil)
     }
 
     /// One borderless window per screen, at desktop level: below Finder's icons, above nothing.
@@ -83,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         player.removeAllItems()
         looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
         UserDefaults.standard.set(url.path, forKey: "videoPath")
+        rebuildMenu()
         updatePlayback()
     }
 
@@ -111,6 +141,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.removeAllItems()
         let current = UserDefaults.standard.string(forKey: "videoPath").map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() }
         let videos = VideoLibrary.videos(in: libraryFolder)
+        library.videos = videos
+        library.current = current
+        library.folder = libraryFolder
+        menu.addItem(NSMenuItem(title: "Mở thư viện…", action: #selector(showLibrary), keyEquivalent: "l"))
+        menu.addItem(.separator())
         if videos.isEmpty { menu.addItem(NSMenuItem(title: "(Thư mục trống)", action: nil, keyEquivalent: "")) }
         for url in videos {
             let item = NSMenuItem(title: url.lastPathComponent, action: #selector(pickVideo(_:)), keyEquivalent: "")
