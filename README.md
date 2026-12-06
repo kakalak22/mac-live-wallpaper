@@ -27,6 +27,14 @@ Menu trên thanh menu (icon ▶︎):
 
 File mới thêm vào thư mục **chỉ hiện trong menu**, không tự trở thành hình nền. Vì vậy workflow tạo video (Codex, CrewAI…) chỉ cần ghi file `.mp4` vào `~/Movies/LiveWallpaper`.
 
+Tạo wallpaper mới bằng crewAI + Codex (cần [crewai-workflow](../crewai-workflow) cạnh repo này và `codex login`):
+
+```bash
+scripts/make-wallpaper.sh "misty cyberpunk harbor at dawn" cyber-harbor
+```
+
+Codex tạo ảnh, `scripts/render_wallpaper.py` render loop 4K 20s, reviewer duyệt; PASS thì file vào thư viện, không thì nằm lại trong `/private/tmp/livewallpaper-*`. Mất khoảng 10 phút một video.
+
 Định dạng nên dùng: HEVC (H.265) hoặc H.264, độ phân giải bằng màn hình, 30 fps. Không dùng GIF.
 
 ## Cách hoạt động
