@@ -2,6 +2,7 @@
 
 Effects (--effects, comma list): rain, snow, water, stars. Fog and neon shimmer are always on.
 Water ripples everything below --horizon unless --water-mask (white = water) limits it to the real water surface.
+Rain falls over the whole frame unless --rain-mask (white = outdoors, e.g. window glass) limits where it shows.
 Every moving part repeats with a period that divides N, so frame N == frame 0 (checked by --preview).
 """
 import argparse, json, math, subprocess, time
@@ -88,8 +89,14 @@ def apply_water(a, theta, field):
     else: out[yh:]=np.rint(a[yh:]*(1-weight)+rippled*weight).astype(np.uint8)
     return out
 
-def renderer(source, effects, horizon, water_mask=None):
+def mask_layer(layer, mask):
+    """Keeps `layer` only where `mask` (L, white = show) is white; None keeps it everywhere."""
+    return layer if mask is None else ImageChops.multiply(layer, mask.convert('RGB'))
+
+def renderer(source, effects, horizon, water_mask=None, rain_mask=None):
     base,neon,fogmask,modes,drops,flakes,stars,meteor,water=prepare(source, horizon, water_mask)
+    # Feathered like the water mask so rain fades out at window frames instead of cutting off.
+    rainmask=ImageOps.fit(Image.open(rain_mask).convert('L'),(W,H),method=Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(4)) if rain_mask else None
     def frame(index):
         index=index%N
         theta=2*math.pi*index/N
@@ -120,13 +127,15 @@ def renderer(source, effects, horizon, water_mask=None):
                     draw.line((hx+50*f,hy-22*f,hx+50*(f+1/12),hy-22*(f+1/12)),fill=(v,v,v),width=3)
         if 'rain' in effects:
             margin=90
+            rain=Image.new('RGB',(W,H)); rdraw=ImageDraw.Draw(rain)
             for x0,p,life,length,width,b in drops:
                 progress=(p+index/life)%1
                 y=progress*(H+2*margin)-margin
                 x=x0-.11*y
                 edge=min(1,max(0,(y+margin)/70),max(0,(H+margin-y)/70))
                 brightness=int(b*edge)
-                draw.line((x,y,x-3*length/20,y+length),fill=(int(brightness*.67),int(brightness*.85),brightness),width=width)
+                rdraw.line((x,y,x-3*length/20,y+length),fill=(int(brightness*.67),int(brightness*.85),brightness),width=width)
+            overlay=ImageChops.lighter(overlay,mask_layer(rain,rainmask))
         if 'snow' in effects:
             margin=20
             for x0,p,life,r,b,sway,ph in flakes:
@@ -142,6 +151,7 @@ def main():
     ap=argparse.ArgumentParser(); ap.add_argument('source');ap.add_argument('output'); ap.add_argument('--preview',action='store_true')
     ap.add_argument('--effects',default='rain',help='comma list of: '+','.join(sorted(EFFECTS)))
     ap.add_argument('--horizon',type=float,default=.6,help='fraction of image height where sky meets ground/water (0..1)')
+    ap.add_argument('--rain-mask',help='PNG same framing as source; white = where rain may show (outdoors, window glass), black = indoors')
     ap.add_argument('--water-mask',help='PNG same framing as source; white = water surface that may ripple, black = everything else')
     args=ap.parse_args()
     effects=set(filter(None,args.effects.split(',')))
@@ -149,7 +159,9 @@ def main():
     if not .05<=args.horizon<=.95: ap.error('--horizon must be between 0.05 and 0.95')
     if args.water_mask and 'water' not in effects: ap.error('--water-mask needs the water effect')
     if args.water_mask and not Path(args.water_mask).is_file(): ap.error(f'no such file: {args.water_mask}')
-    frame=renderer(args.source,effects,args.horizon,args.water_mask)
+    if args.rain_mask and 'rain' not in effects: ap.error('--rain-mask needs the rain effect')
+    if args.rain_mask and not Path(args.rain_mask).is_file(): ap.error(f'no such file: {args.rain_mask}')
+    frame=renderer(args.source,effects,args.horizon,args.water_mask,args.rain_mask)
     out=Path(args.output);out.parent.mkdir(parents=True,exist_ok=True)
     if args.preview:
         Path('work').mkdir(exist_ok=True)
@@ -163,13 +175,17 @@ def main():
             src=ImageOps.fit(Image.open(args.source).convert('RGB'),(1920,1080))
             m=ImageOps.fit(Image.open(args.water_mask).convert('L'),(1920,1080))
             Image.composite(Image.blend(src,Image.new('RGB',src.size,(255,0,0)),.5),src,m).save('work/water-mask-overlay.jpg',quality=90)
+        if args.rain_mask:  # blue = area where rain may show
+            src=ImageOps.fit(Image.open(args.source).convert('RGB'),(1920,1080))
+            m=ImageOps.fit(Image.open(args.rain_mask).convert('L'),(1920,1080))
+            Image.composite(Image.blend(src,Image.new('RGB',src.size,(0,90,255)),.5),src,m).save('work/rain-mask-overlay.jpg',quality=90)
         a=np.asarray(frame(0),dtype=np.int16);b=np.asarray(frame(600),dtype=np.int16)
         assert np.array_equal(a,b),'Loop period mismatch'
         metrics={}
         for i,j in [(599,0),(0,1),(149,150),(299,300),(449,450)]:
             delta=np.abs(np.asarray(frame(i),dtype=np.int16)-np.asarray(frame(j),dtype=np.int16))
             metrics[f'{i}-{j}']={'mean_absolute_difference':float(delta.mean()),'p99':float(np.percentile(delta,99))}
-        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,'transitions':metrics},indent=2))
+        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,'rain_mask':args.rain_mask,'transitions':metrics},indent=2))
         print(json.dumps(metrics),flush=True); return
     cmd=['ffmpeg','-hide_banner','-loglevel','warning','-y','-f','rawvideo','-pixel_format','rgb24','-video_size',f'{W}x{H}','-framerate',str(FPS),'-i','pipe:0','-an','-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-r',str(FPS),'-frames:v',str(N),'-movflags','+faststart','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709',str(out)]
     process=subprocess.Popen(cmd,stdin=subprocess.PIPE)

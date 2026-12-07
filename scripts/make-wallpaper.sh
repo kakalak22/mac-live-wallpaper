@@ -48,15 +48,20 @@ Work only inside the capture output directory. Do not modify repository files.
    water surface only, black over everything else (sky, land, beach, piers, boats, rocks, buildings).
    Build it with Python from source.png (e.g. color/region selection plus polygons you draw); it does not
    have to be pixel-perfect, but no solid object may be white.
+   If you use \`rain\` in an indoor scene (rain seen through windows): write \`rain-mask.png\` the same way, white over
+   window glass / outdoor areas where rain may show, black over the room (walls, furniture, curtains, people).
+   Outdoor scenes need no rain mask.
 3. From inside the capture directory (so its \`work/\` folder lands there), run:
    \`python3 <worktree>/scripts/render_wallpaper.py source.png $name.mp4 --preview --effects <list> --horizon <h>\`
    (add \`--water-mask water-mask.png\` when using water), then look at \`work/water-mask-overlay.jpg\` (red = may ripple)
-   and fix the mask until only water is red. Then run the same command without \`--preview\`.
+   and fix the mask until only water is red. With \`--rain-mask rain-mask.png\`, check \`work/rain-mask-overlay.jpg\`
+   (blue = rain may show) the same way: only window glass / outdoors may be blue. Then run the same command without \`--preview\`.
 4. Run \`ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,r_frame_rate,nb_read_frames -of json $name.mp4\`
    and save its output as \`ffprobe.json\`.
 5. Write \`manifest.json\` with absolute paths:
    \`{"source": ..., "video": ..., "contact_sheet": ..., "loop_validation": ..., "ffprobe": ...}\`,
-   plus \`"water_mask"\` and \`"water_mask_overlay"\` when water is used.
+   plus \`"water_mask"\` and \`"water_mask_overlay"\` when water is used, and \`"rain_mask"\` and
+   \`"rain_mask_overlay"\` when a rain mask is used.
 
 ## Acceptance criteria (reviewer)
 
@@ -66,6 +71,8 @@ Work only inside the capture output directory. Do not modify repository files.
 - The effects in loop-validation.json suit the image (e.g. no water ripples on buildings or ground, no stars over a daytime sky).
 - If water is used: loop-validation.json has a \`water_mask\`, and in water-mask-overlay.jpg the red area covers
   water only (no land, beach, pier, boats or buildings).
+- If rain is used in an indoor scene: loop-validation.json has a \`rain_mask\`, and in rain-mask-overlay.jpg the blue
+  area covers only window glass / outdoors (no walls, furniture or curtains).
 EOF
 
 py="$workflow/.venv/bin/python"; [[ -x "$py" ]] || py=python3
