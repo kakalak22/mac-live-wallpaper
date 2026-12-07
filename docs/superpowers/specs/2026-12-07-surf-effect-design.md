@@ -2,6 +2,8 @@
 
 Ngày: 2026-12-07 · Quy mô: thay đổi nhỏ
 
+> **Đã bỏ (2026-12-07).** Đã làm và thử trên 4 cảnh, nhưng chủ app thấy sóng tràn vẫn giả nên đã gỡ khỏi script. Gợn mặt nước (`water`) vẫn giữ nguyên. Code nằm trong lịch sử git (commit 3782975..5bd46d0) nếu cần xem lại.
+
 ## Mục đích
 
 Những cảnh biển hiện có chỉ có mặt nước gợn nhẹ, nên vùng bờ đứng im và trông giả. Chủ app muốn sóng chân thật hơn, đúng ở chỗ nước gặp cát: sóng tràn lên, bọt trắng, cát ướt. Bản thử `spike-surf-pier` đã được duyệt và giờ được đưa vào script thật.

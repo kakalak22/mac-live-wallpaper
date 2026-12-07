@@ -1,8 +1,7 @@
 """Deterministic 20-second loop over a still image; source geometry remains fixed.
 
-Effects (--effects, comma list): rain, snow, water, stars, surf. Fog and neon shimmer are always on.
+Effects (--effects, comma list): rain, snow, water, stars. Fog and neon shimmer are always on.
 Water ripples everything below --horizon unless --water-mask (white = water) limits it to the real water surface.
-Surf runs waves and foam up the beach along the shoreline found at the water mask's lower edge (needs --water-mask).
 Every moving part repeats with a period that divides N, so frame N == frame 0 (checked by --preview).
 """
 import argparse, json, math, subprocess, time
@@ -12,8 +11,7 @@ from PIL import Image, ImageOps, ImageDraw, ImageChops, ImageFilter
 
 W, H, FPS, N = 3840, 2160, 30, 600
 FW, FH = 960, 540
-EFFECTS = {'rain', 'snow', 'water', 'stars', 'surf'}
-SURF_WAVES = 4  # per loop: one every 5 s
+EFFECTS = {'rain', 'snow', 'water', 'stars'}
 
 def prepare(source, horizon, water_mask=None):
     image = Image.open(source).convert('RGB')
@@ -90,75 +88,8 @@ def apply_water(a, theta, field):
     else: out[yh:]=np.rint(a[yh:]*(1-weight)+rippled*weight).astype(np.uint8)
     return out
 
-def shoreline(mask, size):
-    """Beach waterline per column from the water mask's lower edge: (shore y, valid columns).
-    A RANSAC quadratic keeps the curve most columns agree on, so columns where water ends on a pier or rock drop out."""
-    w,h=size
-    m=np.asarray(mask.convert('L').resize(size,Image.Resampling.BILINEAR))>127
-    last=h-1-np.argmax(m[::-1],axis=0)                     # last water row per column
-    have=np.nonzero(m.any(axis=0)&(last<h-max(8,.01*h)))[0]  # water that ends on land, not at the image edge
-    if len(have)<3: raise ValueError('no shoreline found in water mask: no water ends on land above the bottom edge')
-    ys=last[have].astype(np.float64); rng=np.random.default_rng(3); tol=.008*h; best=None
-    for _ in range(400):
-        pick=rng.choice(len(have),3,replace=False)
-        inl=np.abs(np.polyval(np.polyfit(have[pick],ys[pick],2),have)-ys)<tol
-        if best is None or inl.sum()>best.sum(): best=inl
-    shore=np.polyval(np.polyfit(have[best],ys[best],2),np.arange(w))
-    ok=np.zeros(w); ok[have]=np.abs(ys-shore[have])<tol
-    win=max(3,w//47)
-    valid=np.convolve(ok,np.ones(win)/win,mode='same')>.6   # contiguous beach stretches only
-    valid&=np.convolve(ok,np.ones(5)/5,mode='same')>.5      # ...but a narrow pier still drops out
-    if valid.sum()<.1*w:
-        raise ValueError(f'no shoreline found in water mask: only {int(valid.sum())} of {w} columns form a beach line')
-    return shore,valid
-
-def surf_field(mask, horizon, size=(W,H)):
-    """Precomputed band around the shoreline; sizes are fractions of the image height."""
-    w,h=size
-    shore,valid=shoreline(mask,size)
-    top=int(max(horizon*h,shore[valid].min()-.09*h)); bot=int(min(h,shore[valid].max()+.07*h))
-    rng=np.random.default_rng(7)
-    def noise(rows,blur):
-        n=np.asarray(Image.fromarray(np.uint8(rng.uniform(0,255,(rows,w)))).filter(ImageFilter.GaussianBlur(blur)),np.float32)
-        return (n-n.min())/(n.max()-n.min()+1e-6)
-    d=np.arange(top,bot,dtype=np.float32)[:,None]-shore[None,:].astype(np.float32)   # >0 onto the sand
-    scale=(shore/h).astype(np.float32)[None,:]                                         # bigger nearer the viewer
-    reach=.035*h*scale*(.6+.4*noise(1,w/32)[0])[None,:]
-    tex=np.stack([noise(bot-top,1.6*h/1080)*.6+noise(bot-top,5*h/1080)*.4 for _ in range(SURF_WAVES)])
-    offset=(.12*np.arange(w,dtype=np.float32)/w)[None,:]                              # lands later along the beach
-    return top,bot,h,d,scale,reach,tex,offset,valid.astype(np.float32)[None,:]
-
-def apply_surf(a, index, field):
-    top,bot,h,d,scale,reach,tex,offset,validf=field
-    index%=N
-    cyc=index*SURF_WAVES/N+offset
-    t=cyc%1.0                                               # phase within the current wave
-    k=np.floor(cyc).astype(np.int64)%SURF_WAVES             # which wave (own foam pattern)
-    region=a[top:bot].astype(np.float32)
-    # Run-up: fast surge (0..0.3), slow backwash (0.3..1).
-    up=np.where(t<.3,np.sin(t/.3*math.pi/2),np.cos((t-.3)/.7*math.pi/2)**2)
-    front=reach*up-.004*h
-    # Wet sand: darkest where the wave just left, drying out over the cycle.
-    wet=np.clip((reach*np.where(t<.3,up,1.)-d)/(.01*h),0,1)*(d>front)*(d>0)*(1-t)**1.5
-    region*=(1-.28*wet*validf)[:,:,None]
-    sheet=(np.clip((front-d)/(.006*h),0,1)*(d>-.004*h)*validf)[:,:,None]
-    region=region*(1-.25*sheet)+np.array([90,120,150],np.float32)*.25*sheet
-    ft=tex[k,np.arange(bot-top)[:,None],np.arange(d.shape[1])[None,:]]
-    edge=np.exp(-((d-front)/(.006*h*(.5+scale)))**2)
-    trail=np.clip((front-d)/(.02*h),0,1)*np.exp(-np.clip(front-d,0,None)/(.025*h))
-    life=np.where(t<.3,1.,1-(t-.3)/.7*.8)
-    foam=np.clip((ft-.45)*4,0,1)*np.clip(edge*1.2+trail*.7,0,1)*life*validf
-    # Breaking line offshore: travels in toward the shore just before the surge (reaches it at t == 0).
-    lt=(t+.25)%1
-    line=np.exp(-((d+.07*h*scale*(1-lt/.25))/(.004*h))**2)*(lt<.25)*np.clip((ft-.35)*3,0,1)*validf
-    foam=np.clip(foam+.8*line,0,1)[:,:,None]
-    region=region*(1-.85*foam)+235*.85*foam
-    out=a.copy(); out[top:bot]=np.rint(np.clip(region,0,255)).astype(np.uint8)
-    return out
-
 def renderer(source, effects, horizon, water_mask=None):
     base,neon,fogmask,modes,drops,flakes,stars,meteor,water=prepare(source, horizon, water_mask)
-    surf=surf_field(ImageOps.fit(Image.open(water_mask).convert('L'),(W,H),method=Image.Resampling.LANCZOS),horizon) if 'surf' in effects else None
     def frame(index):
         index=index%N
         theta=2*math.pi*index/N
@@ -174,8 +105,6 @@ def renderer(source, effects, horizon, water_mask=None):
         out=ImageChops.add(base,lit)
         if 'water' in effects:
             out=Image.fromarray(apply_water(np.asarray(out),theta,water))
-        if surf is not None:
-            out=Image.fromarray(apply_surf(np.asarray(out),index,surf))
         out=ImageChops.screen(out,fogimg)
         overlay=Image.new('RGB',(W,H))
         draw=ImageDraw.Draw(overlay)
@@ -218,8 +147,7 @@ def main():
     effects=set(filter(None,args.effects.split(',')))
     if not effects<=EFFECTS: ap.error(f'unknown effects: {sorted(effects-EFFECTS)}')
     if not .05<=args.horizon<=.95: ap.error('--horizon must be between 0.05 and 0.95')
-    if args.water_mask and not effects&{'water','surf'}: ap.error('--water-mask needs the water or surf effect')
-    if 'surf' in effects and not args.water_mask: ap.error('surf needs --water-mask')
+    if args.water_mask and 'water' not in effects: ap.error('--water-mask needs the water effect')
     if args.water_mask and not Path(args.water_mask).is_file(): ap.error(f'no such file: {args.water_mask}')
     frame=renderer(args.source,effects,args.horizon,args.water_mask)
     out=Path(args.output);out.parent.mkdir(parents=True,exist_ok=True)
@@ -231,23 +159,17 @@ def main():
         sheet=Image.new('RGB',(1920,1080))
         for k,im in enumerate(shots):sheet.paste(im,((k%2)*960,(k//2)*540))
         sheet.save('work/contact-sheet.jpg',quality=92)
-        validation_extra={}
         if args.water_mask:  # red = area allowed to ripple, for checking the mask against the image
             src=ImageOps.fit(Image.open(args.source).convert('RGB'),(1920,1080))
             m=ImageOps.fit(Image.open(args.water_mask).convert('L'),(1920,1080))
-            overlay=Image.composite(Image.blend(src,Image.new('RGB',src.size,(255,0,0)),.5),src,m)
-            if 'surf' in effects:  # yellow = detected shoreline; it must sit on the water/sand edge
-                shore,valid=shoreline(m,(1920,1080)); draw=ImageDraw.Draw(overlay)
-                for x in np.nonzero(valid)[0]: draw.line((x,shore[x]-1,x,shore[x]+1),fill=(255,220,0))
-                validation_extra['surf_shoreline_columns']=int(valid.sum())
-            overlay.save('work/water-mask-overlay.jpg',quality=90)
+            Image.composite(Image.blend(src,Image.new('RGB',src.size,(255,0,0)),.5),src,m).save('work/water-mask-overlay.jpg',quality=90)
         a=np.asarray(frame(0),dtype=np.int16);b=np.asarray(frame(600),dtype=np.int16)
         assert np.array_equal(a,b),'Loop period mismatch'
         metrics={}
         for i,j in [(599,0),(0,1),(149,150),(299,300),(449,450)]:
             delta=np.abs(np.asarray(frame(i),dtype=np.int16)-np.asarray(frame(j),dtype=np.int16))
             metrics[f'{i}-{j}']={'mean_absolute_difference':float(delta.mean()),'p99':float(np.percentile(delta,99))}
-        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,**validation_extra,'transitions':metrics},indent=2))
+        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,'transitions':metrics},indent=2))
         print(json.dumps(metrics),flush=True); return
     cmd=['ffmpeg','-hide_banner','-loglevel','warning','-y','-f','rawvideo','-pixel_format','rgb24','-video_size',f'{W}x{H}','-framerate',str(FPS),'-i','pipe:0','-an','-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-r',str(FPS),'-frames:v',str(N),'-movflags','+faststart','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709',str(out)]
     process=subprocess.Popen(cmd,stdin=subprocess.PIPE)
