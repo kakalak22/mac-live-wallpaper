@@ -35,6 +35,8 @@ scripts/make-wallpaper.sh "misty cyberpunk harbor at dawn" cyber-harbor
 
 Codex tạo ảnh, `scripts/render_wallpaper.py` render loop 4K 20s, reviewer duyệt; PASS thì file vào thư viện, không thì nằm lại trong `/private/tmp/livewallpaper-*`. Mất khoảng 10 phút một video.
 
+Hiệu ứng: `rain` (mưa), `snow` (tuyết), `water` (mặt nước gợn), `stars` (sao lấp lánh + sao băng, chỉ hiện ở vùng trời tối). Mặc định Codex tự chọn theo ảnh; muốn chỉ định thì `EFFECTS=snow,stars scripts/make-wallpaper.sh "..." ten-file`.
+
 Định dạng nên dùng: HEVC (H.265) hoặc H.264, độ phân giải bằng màn hình, 30 fps. Không dùng GIF.
 
 ## Cách hoạt động
