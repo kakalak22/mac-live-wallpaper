@@ -1,6 +1,7 @@
 """Deterministic 20-second loop over a still image; source geometry remains fixed.
 
 Effects (--effects, comma list): rain, snow, water, stars. Fog and neon shimmer are always on.
+Water ripples everything below --horizon unless --water-mask (white = water) limits it to the real water surface.
 Every moving part repeats with a period that divides N, so frame N == frame 0 (checked by --preview).
 """
 import argparse, json, math, subprocess, time
@@ -12,7 +13,7 @@ W, H, FPS, N = 3840, 2160, 30, 600
 FW, FH = 960, 540
 EFFECTS = {'rain', 'snow', 'water', 'stars'}
 
-def prepare(source, horizon):
+def prepare(source, horizon, water_mask=None):
     image = Image.open(source).convert('RGB')
     print('source:', image.size, flush=True)
     base = ImageOps.fit(image, (W,H), method=Image.Resampling.LANCZOS)
@@ -60,15 +61,35 @@ def prepare(source, horizon):
             float(rng.uniform(70,200)),int(rng.integers(1,3)),float(rng.uniform(0,2*np.pi))) for i in pick]
     # Meteor starts on the highest-placed star so it begins in open sky; none without sky.
     meteor=min(stars,key=lambda s:s[1])[:2] if len(stars)>=50 else None
-    # Water: per-pixel source coordinates below the horizon, ripples stronger and longer toward the viewer.
-    yh=int(horizon*H); rows=H-yh
-    wy,wx=np.mgrid[0:rows,0:W].astype(np.float32)
-    depth=(wy+1)/rows
-    water=(yh, 1+7*depth**1.5, 2*np.pi*wy/(12+45*depth)+.8*np.sin(2*np.pi*wx/900), wy, wx)
+    mask=ImageOps.fit(Image.open(water_mask).convert('L'),(W,H),method=Image.Resampling.LANCZOS) if water_mask else None
+    water=water_field(horizon,mask)
     return base,neon,fogmask,modes,drops,flakes,stars,meteor,water
 
-def renderer(source, effects, horizon):
-    base,neon,fogmask,modes,drops,flakes,stars,meteor,water=prepare(source, horizon)
+def water_field(horizon, mask=None, size=(W,H)):
+    """Per-pixel source coordinates below the horizon; ripples stronger and longer toward the viewer.
+    `mask` (L image, white = water) limits the ripple to the water surface; None ripples everything below the horizon."""
+    w,h=size; yh=int(horizon*h); rows=h-yh
+    wy,wx=np.mgrid[0:rows,0:w].astype(np.float32)
+    depth=(wy+1)/rows
+    weight=None
+    if mask is not None:
+        # Feathered so ripples fade out at the shoreline instead of cutting off in a hard line.
+        m=mask.convert('L').resize(size,Image.Resampling.BILINEAR).filter(ImageFilter.GaussianBlur(4))
+        weight=np.asarray(m,np.float32)[yh:,:,None]/255
+    return (yh, 1+7*depth**1.5, 2*np.pi*wy/(12+45*depth)+.8*np.sin(2*np.pi*wx/900), wy, wx, weight)
+
+def apply_water(a, theta, field):
+    yh,amp,phase,wy,wx,weight=field
+    h,w=a.shape[:2]
+    sx=np.clip(wx+amp*np.sin(phase-6*theta),0,w-1).astype(np.int32)
+    sy=np.clip(wy+.25*amp*np.sin(phase*.7+4*theta),0,h-yh-1).astype(np.int32)+yh
+    out=a.copy(); rippled=a[sy,sx]
+    if weight is None: out[yh:]=rippled
+    else: out[yh:]=np.rint(a[yh:]*(1-weight)+rippled*weight).astype(np.uint8)
+    return out
+
+def renderer(source, effects, horizon, water_mask=None):
+    base,neon,fogmask,modes,drops,flakes,stars,meteor,water=prepare(source, horizon, water_mask)
     def frame(index):
         index=index%N
         theta=2*math.pi*index/N
@@ -83,12 +104,7 @@ def renderer(source, effects, horizon):
         lit=neon.point(lambda v: round(v*amount))
         out=ImageChops.add(base,lit)
         if 'water' in effects:
-            yh,amp,phase,wy,wx=water
-            a=np.asarray(out)
-            sx=np.clip(wx+amp*np.sin(phase-6*theta),0,W-1).astype(np.int32)
-            sy=np.clip(wy+.25*amp*np.sin(phase*.7+4*theta),0,H-yh-1).astype(np.int32)+yh
-            a=a.copy(); a[yh:]=a[sy,sx]
-            out=Image.fromarray(a)
+            out=Image.fromarray(apply_water(np.asarray(out),theta,water))
         out=ImageChops.screen(out,fogimg)
         overlay=Image.new('RGB',(W,H))
         draw=ImageDraw.Draw(overlay)
@@ -126,11 +142,14 @@ def main():
     ap=argparse.ArgumentParser(); ap.add_argument('source');ap.add_argument('output'); ap.add_argument('--preview',action='store_true')
     ap.add_argument('--effects',default='rain',help='comma list of: '+','.join(sorted(EFFECTS)))
     ap.add_argument('--horizon',type=float,default=.6,help='fraction of image height where sky meets ground/water (0..1)')
+    ap.add_argument('--water-mask',help='PNG same framing as source; white = water surface that may ripple, black = everything else')
     args=ap.parse_args()
     effects=set(filter(None,args.effects.split(',')))
     if not effects<=EFFECTS: ap.error(f'unknown effects: {sorted(effects-EFFECTS)}')
     if not .05<=args.horizon<=.95: ap.error('--horizon must be between 0.05 and 0.95')
-    frame=renderer(args.source,effects,args.horizon)
+    if args.water_mask and 'water' not in effects: ap.error('--water-mask needs the water effect')
+    if args.water_mask and not Path(args.water_mask).is_file(): ap.error(f'no such file: {args.water_mask}')
+    frame=renderer(args.source,effects,args.horizon,args.water_mask)
     out=Path(args.output);out.parent.mkdir(parents=True,exist_ok=True)
     if args.preview:
         Path('work').mkdir(exist_ok=True)
@@ -140,13 +159,17 @@ def main():
         sheet=Image.new('RGB',(1920,1080))
         for k,im in enumerate(shots):sheet.paste(im,((k%2)*960,(k//2)*540))
         sheet.save('work/contact-sheet.jpg',quality=92)
+        if args.water_mask:  # red = area allowed to ripple, for checking the mask against the image
+            src=ImageOps.fit(Image.open(args.source).convert('RGB'),(1920,1080))
+            m=ImageOps.fit(Image.open(args.water_mask).convert('L'),(1920,1080))
+            Image.composite(Image.blend(src,Image.new('RGB',src.size,(255,0,0)),.5),src,m).save('work/water-mask-overlay.jpg',quality=90)
         a=np.asarray(frame(0),dtype=np.int16);b=np.asarray(frame(600),dtype=np.int16)
         assert np.array_equal(a,b),'Loop period mismatch'
         metrics={}
         for i,j in [(599,0),(0,1),(149,150),(299,300),(449,450)]:
             delta=np.abs(np.asarray(frame(i),dtype=np.int16)-np.asarray(frame(j),dtype=np.int16))
             metrics[f'{i}-{j}']={'mean_absolute_difference':float(delta.mean()),'p99':float(np.percentile(delta,99))}
-        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'transitions':metrics},indent=2))
+        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,'transitions':metrics},indent=2))
         print(json.dumps(metrics),flush=True); return
     cmd=['ffmpeg','-hide_banner','-loglevel','warning','-y','-f','rawvideo','-pixel_format','rgb24','-video_size',f'{W}x{H}','-framerate',str(FPS),'-i','pipe:0','-an','-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-r',str(FPS),'-frames:v',str(N),'-movflags','+faststart','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709',str(out)]
     process=subprocess.Popen(cmd,stdin=subprocess.PIPE)
