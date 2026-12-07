@@ -38,10 +38,10 @@ def prepare(source, horizon):
             drops.append((rng.uniform(-W*.08,W*1.08),rng.uniform(0,1),life,length,width,brightness*rng.uniform(.5,1)))
     # Snow: lives divide N; sway is a function of fall progress, so it loops too.
     flakes=[]
-    for count,life,radius,brightness in [(900,600,2,150),(450,300,3,190),(150,200,5,225)]:
+    for count,life,radius,brightness in [(500,600,2,120),(220,600,3,160),(60,600,4,190)]:  # life must divide N; 600 = ~3.7 px/frame, slow enough to read as smooth
         for _ in range(count):
             flakes.append((rng.uniform(-W*.03,W*1.03),rng.uniform(0,1),life,radius,brightness*rng.uniform(.6,1),
-                           rng.uniform(12,45),rng.uniform(0,2*np.pi)))
+                           rng.uniform(6,18),rng.uniform(0,2*np.pi)))
     # Stars: dark AND smooth (no nearby edges, i.e. open sky, not buildings) pixels above the horizon,
     # each twinkling at an integer number of cycles per loop.
     gy,gx=np.gradient(lum)
@@ -57,14 +57,14 @@ def prepare(source, horizon):
     cy,cx=np.nonzero(np.asarray(mask)==128)
     pick=rng.choice(len(cy),size=min(350,len(cy)),replace=False) if len(cy) else []
     stars=[(cx[i]*W/FW+rng.uniform(0,4),cy[i]*H/FH+rng.uniform(0,4),float(rng.uniform(1,2.2)),
-            float(rng.uniform(70,200)),int(rng.integers(1,6)),float(rng.uniform(0,2*np.pi))) for i in pick]
+            float(rng.uniform(70,200)),int(rng.integers(1,3)),float(rng.uniform(0,2*np.pi))) for i in pick]
     # Meteor starts on the highest-placed star so it begins in open sky; none without sky.
     meteor=min(stars,key=lambda s:s[1])[:2] if len(stars)>=50 else None
     # Water: per-pixel source coordinates below the horizon, ripples stronger and longer toward the viewer.
     yh=int(horizon*H); rows=H-yh
     wy,wx=np.mgrid[0:rows,0:W].astype(np.float32)
     depth=(wy+1)/rows
-    water=(yh, 1+12*depth**1.5, 2*np.pi*wy/(12+45*depth)+.8*np.sin(2*np.pi*wx/900), wy, wx)
+    water=(yh, 1+7*depth**1.5, 2*np.pi*wy/(12+45*depth)+.8*np.sin(2*np.pi*wx/900), wy, wx)
     return base,neon,fogmask,modes,drops,flakes,stars,meteor,water
 
 def renderer(source, effects, horizon):
@@ -94,7 +94,7 @@ def renderer(source, effects, horizon):
         draw=ImageDraw.Draw(overlay)
         if 'stars' in effects:
             for x,y,r,b,k,ph in stars:
-                v=int(b*(.55+.45*math.sin(k*theta+ph)))
+                v=int(b*(.75+.25*math.sin(k*theta+ph)))
                 draw.ellipse((x-r,y-r,x+r,y+r),fill=(v,v,min(255,int(v*1.1))))
             t=(index-int(N*.3))/18  # one meteor per loop, finished long before wrap-around
             if meteor and 0<=t<=1:
