@@ -96,7 +96,7 @@ def shoreline(mask, size):
     w,h=size
     m=np.asarray(mask.convert('L').resize(size,Image.Resampling.BILINEAR))>127
     last=h-1-np.argmax(m[::-1],axis=0)                     # last water row per column
-    have=np.nonzero(m.any(axis=0)&(last<h-8))[0]            # water that ends on land, not at the image edge
+    have=np.nonzero(m.any(axis=0)&(last<h-max(8,.01*h)))[0]  # water that ends on land, not at the image edge
     if len(have)<3: raise ValueError('no shoreline found in water mask: no water ends on land above the bottom edge')
     ys=last[have].astype(np.float64); rng=np.random.default_rng(3); tol=.008*h; best=None
     for _ in range(400):
@@ -107,6 +107,7 @@ def shoreline(mask, size):
     ok=np.zeros(w); ok[have]=np.abs(ys-shore[have])<tol
     win=max(3,w//47)
     valid=np.convolve(ok,np.ones(win)/win,mode='same')>.6   # contiguous beach stretches only
+    valid&=np.convolve(ok,np.ones(5)/5,mode='same')>.5      # ...but a narrow pier still drops out
     if valid.sum()<.1*w:
         raise ValueError(f'no shoreline found in water mask: only {int(valid.sum())} of {w} columns form a beach line')
     return shore,valid

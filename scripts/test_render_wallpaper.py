@@ -39,6 +39,12 @@ sea = Image.new('L', (w, h)); sea.paste(255, (0, 90, w, h))
 try: shoreline(sea, (w, h)); assert False, 'open sea must raise'
 except ValueError: pass
 
+narrow = Image.new('L', (1920, 1080)); narrow.paste(255, (0, 540, 1920, 800)); narrow.paste(0, (900, 600, 912, 800))
+assert not shoreline(narrow, (1920, 1080))[1][900:912].any(), 'a narrow pier is not shoreline'
+short_sea = Image.new('L', (3840, 2160)); short_sea.paste(255, (0, 1100, 3840, 2150))
+try: shoreline(short_sea, (3840, 2160)); assert False, 'water ending a few px above the bottom edge is open sea'
+except ValueError: pass
+
 import subprocess
 script = str(Path(__file__).parent / 'render_wallpaper.py')
 r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'surf'], capture_output=True, text=True)
