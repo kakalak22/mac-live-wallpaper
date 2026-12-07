@@ -217,7 +217,8 @@ def main():
     effects=set(filter(None,args.effects.split(',')))
     if not effects<=EFFECTS: ap.error(f'unknown effects: {sorted(effects-EFFECTS)}')
     if not .05<=args.horizon<=.95: ap.error('--horizon must be between 0.05 and 0.95')
-    if args.water_mask and 'water' not in effects: ap.error('--water-mask needs the water effect')
+    if args.water_mask and not effects&{'water','surf'}: ap.error('--water-mask needs the water or surf effect')
+    if 'surf' in effects and not args.water_mask: ap.error('surf needs --water-mask')
     if args.water_mask and not Path(args.water_mask).is_file(): ap.error(f'no such file: {args.water_mask}')
     frame=renderer(args.source,effects,args.horizon,args.water_mask)
     out=Path(args.output);out.parent.mkdir(parents=True,exist_ok=True)
@@ -229,17 +230,23 @@ def main():
         sheet=Image.new('RGB',(1920,1080))
         for k,im in enumerate(shots):sheet.paste(im,((k%2)*960,(k//2)*540))
         sheet.save('work/contact-sheet.jpg',quality=92)
+        validation_extra={}
         if args.water_mask:  # red = area allowed to ripple, for checking the mask against the image
             src=ImageOps.fit(Image.open(args.source).convert('RGB'),(1920,1080))
             m=ImageOps.fit(Image.open(args.water_mask).convert('L'),(1920,1080))
-            Image.composite(Image.blend(src,Image.new('RGB',src.size,(255,0,0)),.5),src,m).save('work/water-mask-overlay.jpg',quality=90)
+            overlay=Image.composite(Image.blend(src,Image.new('RGB',src.size,(255,0,0)),.5),src,m)
+            if 'surf' in effects:  # yellow = detected shoreline; it must sit on the water/sand edge
+                shore,valid=shoreline(m,(1920,1080)); draw=ImageDraw.Draw(overlay)
+                for x in np.nonzero(valid)[0]: draw.line((x,shore[x]-1,x,shore[x]+1),fill=(255,220,0))
+                validation_extra['surf_shoreline_columns']=int(valid.sum())
+            overlay.save('work/water-mask-overlay.jpg',quality=90)
         a=np.asarray(frame(0),dtype=np.int16);b=np.asarray(frame(600),dtype=np.int16)
         assert np.array_equal(a,b),'Loop period mismatch'
         metrics={}
         for i,j in [(599,0),(0,1),(149,150),(299,300),(449,450)]:
             delta=np.abs(np.asarray(frame(i),dtype=np.int16)-np.asarray(frame(j),dtype=np.int16))
             metrics[f'{i}-{j}']={'mean_absolute_difference':float(delta.mean()),'p99':float(np.percentile(delta,99))}
-        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,'transitions':metrics},indent=2))
+        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,**validation_extra,'transitions':metrics},indent=2))
         print(json.dumps(metrics),flush=True); return
     cmd=['ffmpeg','-hide_banner','-loglevel','warning','-y','-f','rawvideo','-pixel_format','rgb24','-video_size',f'{W}x{H}','-framerate',str(FPS),'-i','pipe:0','-an','-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-r',str(FPS),'-frames:v',str(N),'-movflags','+faststart','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709',str(out)]
     process=subprocess.Popen(cmd,stdin=subprocess.PIPE)

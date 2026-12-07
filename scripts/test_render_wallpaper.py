@@ -38,4 +38,9 @@ assert np.array_equal(apply_surf(img, 0, sf), apply_surf(img, 600, sf)), 'surf l
 sea = Image.new('L', (w, h)); sea.paste(255, (0, 90, w, h))
 try: shoreline(sea, (w, h)); assert False, 'open sea must raise'
 except ValueError: pass
+
+import subprocess
+script = str(Path(__file__).parent / 'render_wallpaper.py')
+r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'surf'], capture_output=True, text=True)
+assert r.returncode == 2 and 'surf needs --water-mask' in r.stderr, r.stderr
 print('OK')
