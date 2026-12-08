@@ -195,6 +195,7 @@ def main():
     ap.add_argument('--horizon',type=float,default=.6,help='fraction of image height where sky meets ground/water (0..1)')
     ap.add_argument('--rain-mask',help='PNG same framing as source; white = where rain may show (outdoors, window glass), black = indoors')
     ap.add_argument('--water-mask',help='PNG same framing as source; white = water surface that may ripple, black = everything else')
+    ap.add_argument('--petal-mask',help='PNG same framing as source; white = blossom canopy where petals start')
     args=ap.parse_args()
     effects=set(filter(None,args.effects.split(',')))
     if not effects<=EFFECTS: ap.error(f'unknown effects: {sorted(effects-EFFECTS)}')
@@ -203,7 +204,10 @@ def main():
     if args.water_mask and not Path(args.water_mask).is_file(): ap.error(f'no such file: {args.water_mask}')
     if args.rain_mask and 'rain' not in effects: ap.error('--rain-mask needs the rain effect')
     if args.rain_mask and not Path(args.rain_mask).is_file(): ap.error(f'no such file: {args.rain_mask}')
-    frame=renderer(args.source,effects,args.horizon,args.water_mask,args.rain_mask)
+    if 'petals' in effects and not args.petal_mask: ap.error('petals needs --petal-mask')
+    if args.petal_mask and 'petals' not in effects: ap.error('--petal-mask needs the petals effect')
+    if args.petal_mask and not Path(args.petal_mask).is_file(): ap.error(f'no such file: {args.petal_mask}')
+    frame=renderer(args.source,effects,args.horizon,args.water_mask,args.rain_mask,args.petal_mask)
     out=Path(args.output);out.parent.mkdir(parents=True,exist_ok=True)
     if args.preview:
         Path('work').mkdir(exist_ok=True)
@@ -221,13 +225,17 @@ def main():
             src=ImageOps.fit(Image.open(args.source).convert('RGB'),(1920,1080))
             m=ImageOps.fit(Image.open(args.rain_mask).convert('L'),(1920,1080))
             Image.composite(Image.blend(src,Image.new('RGB',src.size,(0,90,255)),.5),src,m).save('work/rain-mask-overlay.jpg',quality=90)
+        if args.petal_mask:  # pink = blossom canopy where petals start
+            src=ImageOps.fit(Image.open(args.source).convert('RGB'),(1920,1080))
+            m=ImageOps.fit(Image.open(args.petal_mask).convert('L'),(1920,1080))
+            Image.composite(Image.blend(src,Image.new('RGB',src.size,(255,80,170)),.5),src,m).save('work/petal-mask-overlay.jpg',quality=90)
         a=np.asarray(frame(0),dtype=np.int16);b=np.asarray(frame(600),dtype=np.int16)
         assert np.array_equal(a,b),'Loop period mismatch'
         metrics={}
         for i,j in [(599,0),(0,1),(149,150),(299,300),(449,450)]:
             delta=np.abs(np.asarray(frame(i),dtype=np.int16)-np.asarray(frame(j),dtype=np.int16))
             metrics[f'{i}-{j}']={'mean_absolute_difference':float(delta.mean()),'p99':float(np.percentile(delta,99))}
-        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,'rain_mask':args.rain_mask,'transitions':metrics},indent=2))
+        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,'rain_mask':args.rain_mask,'petal_mask':args.petal_mask,'transitions':metrics},indent=2))
         print(json.dumps(metrics),flush=True); return
     cmd=['ffmpeg','-hide_banner','-loglevel','warning','-y','-f','rawvideo','-pixel_format','rgb24','-video_size',f'{W}x{H}','-framerate',str(FPS),'-i','pipe:0','-an','-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-r',str(FPS),'-frames:v',str(N),'-movflags','+faststart','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709',str(out)]
     process=subprocess.Popen(cmd,stdin=subprocess.PIPE)

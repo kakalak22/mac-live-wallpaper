@@ -48,4 +48,9 @@ white = Image.new('RGB', (w, h), (20, 20, 40)); white.paste((245, 245, 240), (40
 assert min(np.median([q['col'] for q in petal_field(white, pmask, (w, h))], axis=0)) > 200, 'white blossoms give white petals'
 try: petal_field(canopy, Image.new('L', (w, h)), (w, h)); assert False, 'empty mask must raise'
 except ValueError: pass
+
+import subprocess
+script = str(Path(__file__).parent / 'render_wallpaper.py')
+r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'petals'], capture_output=True, text=True)
+assert r.returncode == 2 and 'petals needs --petal-mask' in r.stderr, r.stderr
 print('OK')
