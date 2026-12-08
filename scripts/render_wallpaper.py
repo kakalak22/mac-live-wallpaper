@@ -122,7 +122,7 @@ def draw_petals(img, index, petals):
     ring=np.linspace(0,2*math.pi,9)[:-1]
     for q in petals:
         pr=(q['p']+index/q['life'])%1
-        x=q['x0']+q['drift']*pr+q['flut']*math.sin(2*math.pi*q['fk']*pr+q['ph'])
+        x=q['x0']+q['drift']*pr+q['flut']*(math.sin(2*math.pi*q['fk']*pr+q['ph'])-math.sin(q['ph']))   # flutter starts at 0: leaves from its branch
         y=q['y0']+q['fall']*pr
         fade=min(1,pr/.08,(1-pr)/.25)
         flip=math.cos(2*math.pi*q['spin']*pr+q['ph'])   # turns edge-on and back

@@ -49,6 +49,11 @@ assert min(np.median([q['col'] for q in petal_field(white, pmask, (w, h))], axis
 try: petal_field(canopy, Image.new('L', (w, h)), (w, h)); assert False, 'empty mask must raise'
 except ValueError: pass
 
+# A petal shows up at its branch, not off to the side: big flutter, no drift, seen when it is fully faded in (pr = .08).
+one = [dict(x0=160, y0=40, p=.08, life=600, near=1, drift=0, fall=30, flut=40, fk=1, ph=math.pi / 2, spin=2, size=2, col=(255, 255, 255))]
+cols = np.nonzero(np.abs(np.asarray(draw_petals(still, 0, one)).astype(int) - img).sum(axis=(0, 2)))[0]
+assert len(cols) and abs(cols.mean() - 160) < 8, f'petal appears beside its branch: {cols}'
+
 import subprocess
 script = str(Path(__file__).parent / 'render_wallpaper.py')
 r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'petals'], capture_output=True, text=True)
