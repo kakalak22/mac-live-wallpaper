@@ -1,8 +1,9 @@
 """Deterministic 20-second loop over a still image; source geometry remains fixed.
 
-Effects (--effects, comma list): rain, snow, water, stars. Fog and neon shimmer are always on.
+Effects (--effects, comma list): rain, snow, water, stars, petals. Fog and neon shimmer are always on.
 Water ripples everything below --horizon unless --water-mask (white = water) limits it to the real water surface.
 Rain falls over the whole frame unless --rain-mask (white = outdoors, e.g. window glass) limits where it shows.
+Petals fall from the blossom canopies marked by --petal-mask (white), in the blossoms' own colour.
 Every moving part repeats with a period that divides N, so frame N == frame 0 (checked by --preview).
 """
 import argparse, json, math, subprocess, time
@@ -12,7 +13,7 @@ from PIL import Image, ImageOps, ImageDraw, ImageChops, ImageFilter
 
 W, H, FPS, N = 3840, 2160, 30, 600
 FW, FH = 960, 540
-EFFECTS = {'rain', 'snow', 'water', 'stars'}
+EFFECTS = {'rain', 'snow', 'water', 'stars', 'petals'}
 
 def prepare(source, horizon, water_mask=None):
     image = Image.open(source).convert('RGB')
@@ -93,10 +94,50 @@ def mask_layer(layer, mask):
     """Keeps `layer` only where `mask` (L, white = show) is white; None keeps it everywhere."""
     return layer if mask is None else ImageChops.multiply(layer, mask.convert('RGB'))
 
-def renderer(source, effects, horizon, water_mask=None, rain_mask=None):
+def petal_field(source, mask, size=(W,H)):
+    """Petals that start on white `mask` pixels (blossom canopy), coloured like the blossoms under the mask."""
+    w,h=size
+    src=np.asarray(ImageOps.fit(source.convert('RGB'),size),np.float32)
+    ys,xs=np.nonzero(np.asarray(ImageOps.fit(mask.convert('L'),size))>127)
+    if not len(xs): raise ValueError('petal mask has no white (blossom) pixels')
+    under=src[ys,xs]; luma=under@np.array([.299,.587,.114],np.float32)
+    base=np.median(under[luma>=np.median(luma)],axis=0)   # brighter half: the blossoms, not shadowed branches
+    rng=np.random.default_rng(11)
+    petals=[]
+    for _ in range(260):
+        i=rng.integers(len(xs)); life=int(rng.choice([200,300,600]))   # divides N -> exact loop
+        near=rng.uniform(.5,1.6)                                       # nearer = bigger, faster, drifts farther
+        petals.append(dict(x0=int(xs[i]),y0=int(ys[i]),p=rng.uniform(),life=life,near=near,
+                           drift=rng.uniform(.25,.55)*w*near*life/N, fall=rng.uniform(.25,.5)*h*near*life/N,
+                           flut=rng.uniform(.0074,.02)*h*near, fk=int(rng.integers(1,4)), ph=rng.uniform(0,2*math.pi),
+                           spin=int(rng.integers(2,6)), size=rng.uniform(.002,.0033)*h*near,
+                           col=tuple(int(c) for c in np.clip(base*rng.uniform(.9,1.1),0,255))))
+    return petals
+
+def draw_petals(img, index, petals):
+    """Draws each petal drifting, fluttering and tumbling; it fades in at the branch and out as it lands."""
+    index%=N
+    w,h=img.size
+    over=Image.new('RGBA',(w,h)); d=ImageDraw.Draw(over)
+    ring=np.linspace(0,2*math.pi,9)[:-1]
+    for q in petals:
+        pr=(q['p']+index/q['life'])%1
+        x=q['x0']+q['drift']*pr+q['flut']*math.sin(2*math.pi*q['fk']*pr+q['ph'])
+        y=q['y0']+q['fall']*pr
+        fade=min(1,pr/.08,(1-pr)/.25)
+        flip=math.cos(2*math.pi*q['spin']*pr+q['ph'])   # turns edge-on and back
+        L,wd=q['size']*1.6,q['size']*(.25+.75*abs(flip))
+        ang=math.pi*q['spin']*pr+q['ph']; ca,sa=math.cos(ang),math.sin(ang)
+        pts=[(x+L*math.cos(t)*ca-wd*math.sin(t)*sa, y+L*math.cos(t)*sa+wd*math.sin(t)*ca) for t in ring]
+        shade=.75+.25*abs(flip)
+        d.polygon(pts,fill=tuple(int(c*shade) for c in q['col'])+(int(230*fade),))
+    return Image.alpha_composite(img.convert('RGBA'),over).convert('RGB')
+
+def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_mask=None):
     base,neon,fogmask,modes,drops,flakes,stars,meteor,water=prepare(source, horizon, water_mask)
     # Feathered like the water mask so rain fades out at window frames instead of cutting off.
     rainmask=ImageOps.fit(Image.open(rain_mask).convert('L'),(W,H),method=Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(4)) if rain_mask else None
+    petals=petal_field(Image.open(source),Image.open(petal_mask),(W,H)) if 'petals' in effects else None
     def frame(index):
         index=index%N
         theta=2*math.pi*index/N
@@ -144,7 +185,8 @@ def renderer(source, effects, horizon, water_mask=None, rain_mask=None):
                 x=x0+sway*math.sin(4*math.pi*progress+ph)
                 v=int(b)
                 draw.ellipse((x-r,y-r,x+r,y+r),fill=(v,v,v))
-        return ImageChops.screen(out,overlay)
+        out=ImageChops.screen(out,overlay)
+        return draw_petals(out,index,petals) if petals else out
     return frame
 
 def main():

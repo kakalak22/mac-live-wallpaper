@@ -1,10 +1,10 @@
-"""Run: python3 scripts/test_render_wallpaper.py  (prints OK). Checks the water effect only moves masked water and rain only shows inside its mask."""
+"""Run: python3 scripts/test_render_wallpaper.py  (prints OK). Checks the water effect only moves masked water and rain only shows inside its mask, petals fall from their canopy."""
 import math, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
 sys.path.insert(0, str(Path(__file__).parent))
-from render_wallpaper import water_field, apply_water, mask_layer
+from render_wallpaper import water_field, apply_water, mask_layer, petal_field, draw_petals, N
 
 w, h, horizon = 320, 180, .5
 img = np.zeros((h, w, 3), np.uint8)
@@ -30,4 +30,22 @@ shown = np.asarray(mask_layer(rain, rmask))
 assert not shown[:, :w // 2 - 10].any(), 'no rain outside the mask'
 assert (shown[:, w // 2 + 10:] == (200, 200, 255)).all(), 'rain unchanged inside the mask'
 assert mask_layer(rain, None) is rain, 'no mask: rain everywhere (old behaviour)'
+
+# Petals: canopy = white block at x 40..120, y 20..60 in a 320x180 image.
+canopy = Image.new('RGB', (w, h), (20, 20, 40)); canopy.paste((250, 160, 200), (40, 20, 120, 60))
+pmask = Image.new('L', (w, h)); pmask.paste(255, (40, 20, 120, 60))
+pf = petal_field(canopy, pmask, (w, h))
+assert len(pf) == 260 and all(N % q['life'] == 0 for q in pf), '260 petals, lives divide N'
+assert all(40 <= q['x0'] < 120 and 20 <= q['y0'] < 60 for q in pf), 'every petal starts on a white mask pixel'
+r_, g_, b_ = np.median([q['col'] for q in pf], axis=0)
+assert r_ > g_ + 40 and b_ > g_, 'pink blossoms give pink petals'
+still = Image.fromarray(img)
+assert np.array_equal(np.asarray(draw_petals(still, 0, pf)), np.asarray(draw_petals(still, 600, pf))), 'petals loop exactly'
+for i in range(0, 600, 20):
+    assert np.array_equal(np.asarray(draw_petals(still, i, pf))[:12], img[:12]), 'no petal above the canopy'
+assert any(not np.array_equal(np.asarray(draw_petals(still, i, pf))[60:], img[60:]) for i in range(0, 600, 20)), 'petals fall below the canopy'
+white = Image.new('RGB', (w, h), (20, 20, 40)); white.paste((245, 245, 240), (40, 20, 120, 60))
+assert min(np.median([q['col'] for q in petal_field(white, pmask, (w, h))], axis=0)) > 200, 'white blossoms give white petals'
+try: petal_field(canopy, Image.new('L', (w, h)), (w, h)); assert False, 'empty mask must raise'
+except ValueError: pass
 print('OK')
