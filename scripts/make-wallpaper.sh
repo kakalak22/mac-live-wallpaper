@@ -2,7 +2,7 @@
 # Usage: [EFFECTS=snow,stars] scripts/make-wallpaper.sh "<concept>" <name> [extra crewai-workflow flags, e.g. --dry-run]
 # EFFECTS (rain, snow, water, stars) pins the animation; unset, Codex picks from the image.
 # Codex (via crewai-workflow capture-only) generates an image and renders a 4K loop;
-# on a PASSED review the mp4 is moved into the wallpaper library.
+# when the reviewer verdict is PASS the mp4 is moved into the wallpaper library.
 set -euo pipefail
 
 concept=${1:-}; name=${2:-}
@@ -76,14 +76,17 @@ Work only inside the capture output directory. Do not modify repository files.
 EOF
 
 py="$workflow/.venv/bin/python"; [[ -x "$py" ]] || py=python3
-status=0
+status=0; log=$(mktemp "${TMPDIR:-/tmp}/make-wallpaper.XXXXXX")
 (cd "$repo" && "$py" -m crewai_workflow.cli --task "wallpaper-tasks/$name.md" \
-  --implementer codex-cli --max-iterations 1 --capture-output-directory "$capture" "$@") || status=$?
+  --implementer codex-cli --max-iterations 1 --capture-output-directory "$capture" "$@") 2>&1 | tee "$log" || status=$?
 
 if (( status != 0 )); then
   echo "Workflow exit $status; nothing moved. Capture (if any): $capture" >&2; exit "$status"
 fi
 [[ -f "$capture/manifest.json" ]] || exit 0  # dry-run produces no capture
+# The workflow exits 0 even when the reviewer says FAIL, so only a PASS verdict lets the video in.
+grep -q '^Review Verdict: PASS' "$log" || {
+  echo "Review did not PASS; nothing moved. Capture: $capture  Log: $log" >&2; exit 1; }
 
 video=$("$py" -c 'import json,sys;print(json.load(open(sys.argv[1]))["video"])' "$capture/manifest.json")
 [[ "$(cd "$(dirname "$video")" && pwd -P)" == "$(cd "$capture" && pwd -P)" && -f "$video" ]] || {
