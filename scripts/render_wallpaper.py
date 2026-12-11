@@ -1,9 +1,10 @@
 """Deterministic 20-second loop over a still image; source geometry remains fixed.
 
-Effects (--effects, comma list): rain, snow, water, stars, petals. Fog and neon shimmer are always on.
+Effects (--effects, comma list): rain, snow, water, stars, petals, fireflies. Fog and neon shimmer are always on.
 Water ripples everything below --horizon unless --water-mask (white = water) limits it to the real water surface.
 Rain falls over the whole frame unless --rain-mask (white = outdoors, e.g. window glass) limits where it shows.
 Petals fall from the blossom canopies marked by --petal-mask (white), in the blossoms' own colour.
+Fireflies wander and blink over the grass/bushes marked by --firefly-mask (white).
 Every moving part repeats with a period that divides N, so frame N == frame 0 (checked by --preview).
 """
 import argparse, json, math, subprocess, time
@@ -13,7 +14,7 @@ from PIL import Image, ImageOps, ImageDraw, ImageChops, ImageFilter
 
 W, H, FPS, N = 3840, 2160, 30, 600
 FW, FH = 960, 540
-EFFECTS = {'rain', 'snow', 'water', 'stars', 'petals'}
+EFFECTS = {'rain', 'snow', 'water', 'stars', 'petals', 'fireflies'}
 
 def prepare(source, horizon, water_mask=None):
     image = Image.open(source).convert('RGB')
@@ -133,11 +134,43 @@ def draw_petals(img, index, petals):
         d.polygon(pts,fill=tuple(int(c*shade) for c in q['col'])+(int(230*fade),))
     return Image.alpha_composite(img.convert('RGBA'),over).convert('RGB')
 
-def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_mask=None):
+def firefly_field(mask, size=(W,H)):
+    """Fireflies that wander around white `mask` pixels (grass, bushes)."""
+    w,h=size
+    ys,xs=np.nonzero(np.asarray(ImageOps.fit(mask.convert('L'),size))>127)
+    if not len(xs): raise ValueError('firefly mask has no white pixels')
+    rng=np.random.default_rng(13)
+    flies=[]
+    for _ in range(140):
+        i=rng.integers(len(xs)); near=rng.uniform(.6,1.5)
+        flies.append(dict(x0=int(xs[i]),y0=int(ys[i]),p=rng.uniform(),life=int(rng.choice([100,150,200,300])),   # divides N
+                          on=rng.uniform(.3,.5),near=near,ax=rng.uniform(.006,.018)*h*near,ay=rng.uniform(.004,.012)*h*near,
+                          kx=int(rng.integers(1,4)),ky=int(rng.integers(1,4)),phx=rng.uniform(0,2*math.pi),phy=rng.uniform(0,2*math.pi),
+                          r=rng.uniform(.0011,.002)*h*near))
+    return flies
+
+def draw_fireflies(img, index, flies):
+    """Screens each firefly's glow (soft halo + core) onto img; it lights up, fades and stays dark for the rest of its blink."""
+    index%=N
+    t=2*math.pi*index/N
+    layer=Image.new('RGB',img.size); d=ImageDraw.Draw(layer)
+    for f in flies:
+        pr=(f['p']+index/f['life'])%1
+        if pr>=f['on']: continue
+        glow=math.sin(math.pi*pr/f['on'])**2*min(1,.55+.35*f['near'])
+        x=f['x0']+f['ax']*(math.sin(f['kx']*t+f['phx'])-math.sin(f['phx']))
+        y=f['y0']+f['ay']*(math.sin(f['ky']*t+f['phy'])-math.sin(f['phy']))
+        for k,b in ((6,.12),(3.5,.3),(2,.6),(1,1)):   # largest first, so the core ends up brightest
+            rr=f['r']*k; g=glow*b
+            d.ellipse((x-rr,y-rr,x+rr,y+rr),fill=(int(200*g),int(255*g),int(110*g)))
+    return ImageChops.screen(img.convert('RGB'),layer)
+
+def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_mask=None, firefly_mask=None):
     base,neon,fogmask,modes,drops,flakes,stars,meteor,water=prepare(source, horizon, water_mask)
     # Feathered like the water mask so rain fades out at window frames instead of cutting off.
     rainmask=ImageOps.fit(Image.open(rain_mask).convert('L'),(W,H),method=Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(4)) if rain_mask else None
     petals=petal_field(Image.open(source),Image.open(petal_mask),(W,H)) if 'petals' in effects else None
+    flies=firefly_field(Image.open(firefly_mask),(W,H)) if 'fireflies' in effects else None
     def frame(index):
         index=index%N
         theta=2*math.pi*index/N
@@ -186,7 +219,8 @@ def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_ma
                 v=int(b)
                 draw.ellipse((x-r,y-r,x+r,y+r),fill=(v,v,v))
         out=ImageChops.screen(out,overlay)
-        return draw_petals(out,index,petals) if petals else out
+        if petals: out=draw_petals(out,index,petals)
+        return draw_fireflies(out,index,flies) if flies else out
     return frame
 
 def main():

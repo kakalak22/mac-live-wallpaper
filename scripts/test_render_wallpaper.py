@@ -1,10 +1,10 @@
-"""Run: python3 scripts/test_render_wallpaper.py  (prints OK). Checks the water effect only moves masked water and rain only shows inside its mask, petals fall from their canopy."""
+"""Run: python3 scripts/test_render_wallpaper.py  (prints OK). Checks the water effect only moves masked water and rain only shows inside its mask, petals fall from their canopy, fireflies blink over their mask."""
 import math, sys
 from pathlib import Path
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 sys.path.insert(0, str(Path(__file__).parent))
-from render_wallpaper import water_field, apply_water, mask_layer, petal_field, draw_petals, N
+from render_wallpaper import water_field, apply_water, mask_layer, petal_field, draw_petals, firefly_field, draw_fireflies, N
 
 w, h, horizon = 320, 180, .5
 img = np.zeros((h, w, 3), np.uint8)
@@ -53,6 +53,27 @@ except ValueError: pass
 one = [dict(x0=160, y0=40, p=.08, life=600, near=1, drift=0, fall=30, flut=40, fk=1, ph=math.pi / 2, spin=2, size=2, col=(255, 255, 255))]
 cols = np.nonzero(np.abs(np.asarray(draw_petals(still, 0, one)).astype(int) - img).sum(axis=(0, 2)))[0]
 assert len(cols) and abs(cols.mean() - 160) < 8, f'petal appears beside its branch: {cols}'
+
+# Fireflies: same mask box, on a dark still image.
+dark = Image.new('RGB', (w, h), (10, 12, 20)); base = np.asarray(dark)
+ff = firefly_field(pmask, (w, h))
+assert len(ff) == 140 and all(N % f['life'] == 0 for f in ff), '140 fireflies, blink periods divide N'
+assert all(40 <= f['x0'] < 120 and 20 <= f['y0'] < 60 for f in ff), 'every firefly starts on the mask'
+assert np.array_equal(np.asarray(draw_fireflies(dark, 0, ff)), np.asarray(draw_fireflies(dark, 600, ff))), 'fireflies loop exactly'
+reach = max(f['ax'] + f['r'] * 6 for f in ff) + 2; reach_y = max(f['ay'] + f['r'] * 6 for f in ff) + 2
+for i in range(0, 600, 25):
+    fr = np.asarray(draw_fireflies(dark, i, ff))
+    assert np.array_equal(fr[:int(20 - reach_y)], base[:int(20 - reach_y)]), 'nothing far above the mask'
+    assert np.array_equal(fr[:, int(120 + reach):], base[:, int(120 + reach):]), 'nothing far right of the mask'
+assert any(not np.array_equal(np.asarray(draw_fireflies(dark, i, ff)), base) for i in range(0, 600, 25)), 'fireflies light up'
+lit = np.asarray(draw_fireflies(dark, 0, ff)).astype(int) - base
+assert (lit[..., 1] >= lit[..., 2]).all(), 'yellow-green, not blue'
+dim = [dict(ff[0], p=.9, on=.4, life=100)]   # pr = .9 is past its lit part
+assert np.array_equal(np.asarray(draw_fireflies(dark, 0, dim)), base), 'a firefly is dark for part of its blink'
+edge = Image.new('L', (w, h)); ImageDraw.Draw(edge).rectangle((0, 0, 3, 3), fill=255)
+draw_fireflies(dark, 7, firefly_field(edge, (w, h)))   # off-canvas glow must not crash
+try: firefly_field(Image.new('L', (w, h)), (w, h)); assert False, 'empty mask must raise'
+except ValueError: pass
 
 import subprocess
 script = str(Path(__file__).parent / 'render_wallpaper.py')
