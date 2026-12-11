@@ -153,16 +153,17 @@ def draw_fireflies(img, index, flies):
     """Screens each firefly's glow (soft halo + core) onto img; it lights up, fades and stays dark for the rest of its blink."""
     index%=N
     t=2*math.pi*index/N
-    layer=Image.new('RGB',img.size); d=ImageDraw.Draw(layer)
+    layer=Image.new('RGB',img.size); d=ImageDraw.Draw(layer); rings=[]
     for f in flies:
         pr=(f['p']+index/f['life'])%1
         if pr>=f['on']: continue
         glow=math.sin(math.pi*pr/f['on'])**2*min(1,.55+.35*f['near'])
         x=f['x0']+f['ax']*(math.sin(f['kx']*t+f['phx'])-math.sin(f['phx']))
         y=f['y0']+f['ay']*(math.sin(f['ky']*t+f['phy'])-math.sin(f['phy']))
-        for k,b in ((6,.12),(3.5,.3),(2,.6),(1,1)):   # largest first, so the core ends up brightest
-            rr=f['r']*k; g=glow*b
-            d.ellipse((x-rr,y-rr,x+rr,y+rr),fill=(int(200*g),int(255*g),int(110*g)))
+        for k,b in ((6,.12),(3.5,.3),(2,.6),(1,1)):
+            rr=f['r']*k; rings.append((glow*b,(x-rr,y-rr,x+rr,y+rr)))
+    for g,box in sorted(rings,key=lambda r:r[0]):   # dimmest first: a faint halo never covers a brighter core
+        d.ellipse(box,fill=(int(200*g),int(255*g),int(110*g)))
     return ImageChops.screen(img.convert('RGB'),layer)
 
 def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_mask=None, firefly_mask=None):

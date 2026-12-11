@@ -72,6 +72,10 @@ dim = [dict(ff[0], p=.9, on=.4, life=100)]   # pr = .9 is past its lit part
 assert np.array_equal(np.asarray(draw_fireflies(dark, 0, dim)), base), 'a firefly is dark for part of its blink'
 edge = Image.new('L', (w, h)); ImageDraw.Draw(edge).rectangle((0, 0, 3, 3), fill=255)
 draw_fireflies(dark, 7, firefly_field(edge, (w, h)))   # off-canvas glow must not crash
+# A barely-lit neighbour drawn after a bright firefly must not black out its core.
+fly = lambda x, p: dict(x0=x, y0=90, p=p, life=100, on=.4, near=1, ax=0, ay=0, kx=1, ky=1, phx=0, phy=0, r=3)
+alone = np.asarray(draw_fireflies(dark, 0, [fly(160, .2)]))[90, 160]
+assert np.array_equal(np.asarray(draw_fireflies(dark, 0, [fly(160, .2), fly(170, .01)]))[90, 160], alone), 'neighbour halo hides a lit core'
 try: firefly_field(Image.new('L', (w, h)), (w, h)); assert False, 'empty mask must raise'
 except ValueError: pass
 
