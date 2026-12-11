@@ -79,4 +79,6 @@ import subprocess
 script = str(Path(__file__).parent / 'render_wallpaper.py')
 r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'petals'], capture_output=True, text=True)
 assert r.returncode == 2 and 'petals needs --petal-mask' in r.stderr, r.stderr
+r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'fireflies'], capture_output=True, text=True)
+assert r.returncode == 2 and 'fireflies needs --firefly-mask' in r.stderr, r.stderr
 print('OK')

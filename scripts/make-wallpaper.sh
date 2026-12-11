@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: [EFFECTS=snow,stars] scripts/make-wallpaper.sh "<concept>" <name> [extra crewai-workflow flags, e.g. --dry-run]
-# EFFECTS (rain, snow, water, stars, petals) pins the animation; unset, Codex picks from the image.
+# EFFECTS (rain, snow, water, stars, petals, fireflies) pins the animation; unset, Codex picks from the image.
 # Codex (via crewai-workflow capture-only) generates an image and renders a 4K loop;
 # when the reviewer verdict is PASS the mp4 is moved into the wallpaper library.
 set -euo pipefail
@@ -10,12 +10,12 @@ concept=${1:-}; name=${2:-}
   echo "usage: $0 \"<concept>\" <name>   (name: a-z, 0-9, -)" >&2; exit 2; }
 shift 2
 effects=${EFFECTS:-}
-[[ -z "$effects" || "$effects" =~ ^(rain|snow|water|stars|petals)(,(rain|snow|water|stars|petals))*$ ]] || {
-  echo "EFFECTS must be a comma list of: rain, snow, water, stars, petals" >&2; exit 2; }
+[[ -z "$effects" || "$effects" =~ ^(rain|snow|water|stars|petals|fireflies)(,(rain|snow|water|stars|petals|fireflies))*$ ]] || {
+  echo "EFFECTS must be a comma list of: rain, snow, water, stars, petals, fireflies" >&2; exit 2; }
 if [[ -n "$effects" ]]; then
   effects_rule="Use exactly \`--effects $effects\`."
 else
-  effects_rule="Choose \`--effects\` (comma list) from what is actually in source.png: rain (wet/rainy scene), snow (winter), water (a visible water surface; also set horizon), stars (dark night sky only), petals (blossoming trees such as cherry/peach/plum are clearly visible; needs petal-mask.png). Prefer 1-2 effects."
+  effects_rule="Choose \`--effects\` (comma list) from what is actually in source.png: rain (wet/rainy scene), snow (winter), water (a visible water surface; also set horizon), stars (dark night sky only), petals (blossoming trees such as cherry/peach/plum are clearly visible; needs petal-mask.png), fireflies (night or dusk scene with visible grass, bushes or stream banks; never daylight; needs firefly-mask.png). Prefer 1-2 effects."
 fi
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -53,18 +53,22 @@ Work only inside the capture output directory. Do not modify repository files.
    Outdoor scenes need no rain mask.
    If you use \`petals\`: write \`petal-mask.png\` the same way, white over the blossom canopies only (not lanterns, roofs, sky
    or tiny far-away trees).
+   If you use \`fireflies\`: write \`firefly-mask.png\` the same way, white over grass, bushes and bank vegetation near the
+   viewer (not sky, roofs, lanterns or water).
 3. From inside the capture directory (so its \`work/\` folder lands there), run:
    \`python3 <worktree>/scripts/render_wallpaper.py source.png $name.mp4 --preview --effects <list> --horizon <h>\`
    (add \`--water-mask water-mask.png\` when using water), then look at \`work/water-mask-overlay.jpg\` (red = may ripple)
    and fix the mask until only water is red. With \`--rain-mask rain-mask.png\`, check \`work/rain-mask-overlay.jpg\`
    (blue = rain may show) the same way: only window glass / outdoors may be blue. With \`--petal-mask petal-mask.png\`, check
-   \`work/petal-mask-overlay.jpg\` (pink = petals start here): only blossom canopies may be pink. Then run the same command without \`--preview\`.
+   \`work/petal-mask-overlay.jpg\` (pink = petals start here): only blossom canopies may be pink. With \`--firefly-mask firefly-mask.png\`, check
+   \`work/firefly-mask-overlay.jpg\` (lime = fireflies fly here): only grass/bushes may be lime. Then run the same command without \`--preview\`.
 4. Run \`ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,r_frame_rate,nb_read_frames -of json $name.mp4\`
    and save its output as \`ffprobe.json\`.
 5. Write \`manifest.json\` with absolute paths:
    \`{"source": ..., "video": ..., "contact_sheet": ..., "loop_validation": ..., "ffprobe": ...}\`,
    plus \`"water_mask"\` and \`"water_mask_overlay"\` when water is used, and \`"rain_mask"\` and
-   \`"rain_mask_overlay"\` when a rain mask is used, and \`"petal_mask"\` and \`"petal_mask_overlay"\` when petals are used.
+   \`"rain_mask_overlay"\` when a rain mask is used, and \`"petal_mask"\` and \`"petal_mask_overlay"\` when petals are used,
+   and \`"firefly_mask"\` and \`"firefly_mask_overlay"\` when fireflies are used.
 
 ## Acceptance criteria (reviewer)
 
@@ -78,6 +82,8 @@ Work only inside the capture output directory. Do not modify repository files.
   area covers only window glass / outdoors (no walls, furniture or curtains).
 - If petals are used: loop-validation.json has a \`petal_mask\`, and in petal-mask-overlay.jpg the pink area covers
   blossom canopies only.
+- If fireflies are used: loop-validation.json has a \`firefly_mask\`, and in firefly-mask-overlay.jpg the lime area covers
+  grass/bushes only.
 EOF
 
 py="$workflow/.venv/bin/python"; [[ -x "$py" ]] || py=python3
