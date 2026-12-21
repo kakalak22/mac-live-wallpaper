@@ -1,10 +1,10 @@
-"""Run: python3 scripts/test_render_wallpaper.py  (prints OK). Checks the water effect only moves masked water and rain only shows inside its mask, petals fall from their canopy, fireflies blink over their mask."""
+"""Run: python3 scripts/test_render_wallpaper.py  (prints OK). Checks the water effect only moves masked water and rain only shows inside its mask, petals fall from their canopy, fireflies blink over their mask, painted clouds drift only in the sky."""
 import math, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 sys.path.insert(0, str(Path(__file__).parent))
-from render_wallpaper import water_field, apply_water, mask_layer, petal_field, draw_petals, firefly_field, draw_fireflies, N
+from render_wallpaper import water_field, apply_water, mask_layer, petal_field, draw_petals, firefly_field, draw_fireflies, cloud_field, drift_clouds, N
 
 w, h, horizon = 320, 180, .5
 img = np.zeros((h, w, 3), np.uint8)
@@ -79,10 +79,26 @@ assert np.array_equal(np.asarray(draw_fireflies(dark, 0, [fly(160, .2), fly(170,
 try: firefly_field(Image.new('L', (w, h)), (w, h)); assert False, 'empty mask must raise'
 except ValueError: pass
 
+# Clouds: vertical stripes so a sideways drift changes pixels; sky = top half.
+striped = np.zeros((h, w, 3), np.uint8); striped[:, np.arange(w) % 10 < 5] = (230, 230, 240)
+skyimg = Image.fromarray(striped)
+cmask = Image.new('L', (w, h)); cmask.paste(255, (0, 0, w, h // 2))
+cm = cloud_field(cmask, (w, h))
+assert np.array_equal(np.asarray(drift_clouds(skyimg, 0, cm)), np.asarray(drift_clouds(skyimg, N, cm))), 'clouds loop exactly'
+for i in (0, 150, 300, 450):
+    assert np.array_equal(np.asarray(drift_clouds(skyimg, i, cm))[h // 2 + 20:], striped[h // 2 + 20:]), 'ground outside the sky mask must not move'
+assert not np.array_equal(np.asarray(drift_clouds(skyimg, 0, cm))[:h // 2 - 20], np.asarray(drift_clouds(skyimg, 150, cm))[:h // 2 - 20]), 'sky drifts'
+flat = Image.new('RGB', (w, h), (90, 140, 200))
+assert (np.abs(np.asarray(drift_clouds(flat, 77, cm)).astype(int) - (90, 140, 200)) <= 1).all(), 'a plain sky keeps its colour (crossfade weights sum to 1)'
+try: cloud_field(Image.new('L', (w, h)), (w, h)); assert False, 'empty mask must raise'
+except ValueError: pass
+
 import subprocess
 script = str(Path(__file__).parent / 'render_wallpaper.py')
 r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'petals'], capture_output=True, text=True)
 assert r.returncode == 2 and 'petals needs --petal-mask' in r.stderr, r.stderr
 r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'fireflies'], capture_output=True, text=True)
 assert r.returncode == 2 and 'fireflies needs --firefly-mask' in r.stderr, r.stderr
+r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'clouds'], capture_output=True, text=True)
+assert r.returncode == 2 and 'clouds needs --cloud-mask' in r.stderr, r.stderr
 print('OK')

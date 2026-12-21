@@ -1,10 +1,11 @@
 """Deterministic 20-second loop over a still image; source geometry remains fixed.
 
-Effects (--effects, comma list): rain, snow, water, stars, petals, fireflies. Fog and neon shimmer are always on.
+Effects (--effects, comma list): rain, snow, water, stars, petals, fireflies, clouds. Fog and neon shimmer are always on.
 Water ripples everything below --horizon unless --water-mask (white = water) limits it to the real water surface.
 Rain falls over the whole frame unless --rain-mask (white = outdoors, e.g. window glass) limits where it shows.
 Petals fall from the blossom canopies marked by --petal-mask (white), in the blossoms' own colour.
 Fireflies wander and blink over the grass/bushes marked by --firefly-mask (white).
+Clouds: the painted sky marked by --cloud-mask (white) drifts slowly sideways.
 Every moving part repeats with a period that divides N, so frame N == frame 0 (checked by --preview).
 """
 import argparse, json, math, subprocess, time
@@ -14,7 +15,7 @@ from PIL import Image, ImageOps, ImageDraw, ImageChops, ImageFilter
 
 W, H, FPS, N = 3840, 2160, 30, 600
 FW, FH = 960, 540
-EFFECTS = {'rain', 'snow', 'water', 'stars', 'petals', 'fireflies'}
+EFFECTS = {'rain', 'snow', 'water', 'stars', 'petals', 'fireflies', 'clouds'}
 
 def prepare(source, horizon, water_mask=None):
     image = Image.open(source).convert('RGB')
@@ -166,12 +167,33 @@ def draw_fireflies(img, index, flies):
         d.ellipse(box,fill=(int(200*g),int(255*g),int(110*g)))
     return ImageChops.screen(img.convert('RGB'),layer)
 
-def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_mask=None, firefly_mask=None):
+def cloud_field(mask, size=(W,H)):
+    """Feathered 0..1 sky weight from white `mask` pixels, so the drift fades out at the skyline."""
+    m=ImageOps.fit(mask.convert('L'),size)
+    if not np.asarray(m).max()>127: raise ValueError('cloud mask has no white pixels')
+    return np.asarray(m.filter(ImageFilter.GaussianBlur(max(1,.004*size[1]))),np.float32)/255
+
+def drift_clouds(img, index, sky, drift=.01):  # .02 showed doubled cloud edges mid-loop
+    """Slide the painted sky sideways; two copies half a loop apart crossfade so frame N == frame 0."""
+    a=np.asarray(img.convert('RGB'),np.float32); w=a.shape[1]; p=(index%N)/N
+    out=np.zeros_like(a)
+    for ph in (p,(p+.5)%1):
+        off=drift*w*ph; i=int(off); f=off-i
+        # shortcut: the frame's left edge repeats its first column (up to drift*w px), fine while drift stays small.
+        x=np.arange(w)-i
+        # Each copy shows alone most of the loop; the hand-over (where edges double) is a short smoothstep, weights sum to 1.
+        k=min(1,max(0,(.5-abs(2*ph-1))/.3+.5)); wt=k*k*(3-2*k)
+        out+=(a[:,np.clip(x,0,w-1)]*(1-f)+a[:,np.clip(x-1,0,w-1)]*f)*wt
+    m=sky[:,:,None]
+    return Image.fromarray(np.uint8(np.clip(a*(1-m)+out*m+.5,0,255)))
+
+def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_mask=None, firefly_mask=None, cloud_mask=None):
     base,neon,fogmask,modes,drops,flakes,stars,meteor,water=prepare(source, horizon, water_mask)
     # Feathered like the water mask so rain fades out at window frames instead of cutting off.
     rainmask=ImageOps.fit(Image.open(rain_mask).convert('L'),(W,H),method=Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(4)) if rain_mask else None
     petals=petal_field(Image.open(source),Image.open(petal_mask),(W,H)) if 'petals' in effects else None
     flies=firefly_field(Image.open(firefly_mask),(W,H)) if 'fireflies' in effects else None
+    sky=cloud_field(Image.open(cloud_mask),(W,H)) if 'clouds' in effects else None
     def frame(index):
         index=index%N
         theta=2*math.pi*index/N
@@ -184,7 +206,7 @@ def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_ma
         fogimg=Image.fromarray(fog).resize((W,H),Image.Resampling.BILINEAR)
         amount=.036+.018*math.sin(theta*2+.7)+.008*math.sin(theta*7)
         lit=neon.point(lambda v: round(v*amount))
-        out=ImageChops.add(base,lit)
+        out=ImageChops.add(drift_clouds(base,index,sky) if sky is not None else base,lit)
         if 'water' in effects:
             out=Image.fromarray(apply_water(np.asarray(out),theta,water))
         out=ImageChops.screen(out,fogimg)
@@ -232,6 +254,7 @@ def main():
     ap.add_argument('--water-mask',help='PNG same framing as source; white = water surface that may ripple, black = everything else')
     ap.add_argument('--petal-mask',help='PNG same framing as source; white = blossom canopy where petals start')
     ap.add_argument('--firefly-mask',help='PNG same framing as source; white = grass/bushes where fireflies fly')
+    ap.add_argument('--cloud-mask',help='PNG same framing as source; white = sky whose painted clouds drift')
     args=ap.parse_args()
     effects=set(filter(None,args.effects.split(',')))
     if not effects<=EFFECTS: ap.error(f'unknown effects: {sorted(effects-EFFECTS)}')
@@ -246,7 +269,10 @@ def main():
     if 'fireflies' in effects and not args.firefly_mask: ap.error('fireflies needs --firefly-mask')
     if args.firefly_mask and 'fireflies' not in effects: ap.error('--firefly-mask needs the fireflies effect')
     if args.firefly_mask and not Path(args.firefly_mask).is_file(): ap.error(f'no such file: {args.firefly_mask}')
-    frame=renderer(args.source,effects,args.horizon,args.water_mask,args.rain_mask,args.petal_mask,args.firefly_mask)
+    if 'clouds' in effects and not args.cloud_mask: ap.error('clouds needs --cloud-mask')
+    if args.cloud_mask and 'clouds' not in effects: ap.error('--cloud-mask needs the clouds effect')
+    if args.cloud_mask and not Path(args.cloud_mask).is_file(): ap.error(f'no such file: {args.cloud_mask}')
+    frame=renderer(args.source,effects,args.horizon,args.water_mask,args.rain_mask,args.petal_mask,args.firefly_mask,args.cloud_mask)
     out=Path(args.output);out.parent.mkdir(parents=True,exist_ok=True)
     if args.preview:
         Path('work').mkdir(exist_ok=True)
@@ -272,13 +298,17 @@ def main():
             src=ImageOps.fit(Image.open(args.source).convert('RGB'),(1920,1080))
             m=ImageOps.fit(Image.open(args.firefly_mask).convert('L'),(1920,1080))
             Image.composite(Image.blend(src,Image.new('RGB',src.size,(180,255,0)),.5),src,m).save('work/firefly-mask-overlay.jpg',quality=90)
+        if args.cloud_mask:  # cyan = sky whose clouds drift
+            src=ImageOps.fit(Image.open(args.source).convert('RGB'),(1920,1080))
+            m=ImageOps.fit(Image.open(args.cloud_mask).convert('L'),(1920,1080))
+            Image.composite(Image.blend(src,Image.new('RGB',src.size,(0,230,255)),.5),src,m).save('work/cloud-mask-overlay.jpg',quality=90)
         a=np.asarray(frame(0),dtype=np.int16);b=np.asarray(frame(600),dtype=np.int16)
         assert np.array_equal(a,b),'Loop period mismatch'
         metrics={}
         for i,j in [(599,0),(0,1),(149,150),(299,300),(449,450)]:
             delta=np.abs(np.asarray(frame(i),dtype=np.int16)-np.asarray(frame(j),dtype=np.int16))
             metrics[f'{i}-{j}']={'mean_absolute_difference':float(delta.mean()),'p99':float(np.percentile(delta,99))}
-        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,'rain_mask':args.rain_mask,'petal_mask':args.petal_mask,'firefly_mask':args.firefly_mask,'transitions':metrics},indent=2))
+        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,'rain_mask':args.rain_mask,'petal_mask':args.petal_mask,'firefly_mask':args.firefly_mask,'cloud_mask':args.cloud_mask,'transitions':metrics},indent=2))
         print(json.dumps(metrics),flush=True); return
     cmd=['ffmpeg','-hide_banner','-loglevel','warning','-y','-f','rawvideo','-pixel_format','rgb24','-video_size',f'{W}x{H}','-framerate',str(FPS),'-i','pipe:0','-an','-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-r',str(FPS),'-frames:v',str(N),'-movflags','+faststart','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709',str(out)]
     process=subprocess.Popen(cmd,stdin=subprocess.PIPE)
