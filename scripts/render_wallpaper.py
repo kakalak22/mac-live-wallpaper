@@ -219,16 +219,16 @@ def sky_matte(source, mask, size=(W,H)):
     return matte
 
 def cloud_layers(source, mask, far, near, horizon, size=(W,H)):
-    """Two endless strips of clouds: distant ones low over the horizon, nearer ones higher up and twice as fast."""
+    """Two endless strips of clouds: distant and middle ones low over the horizon, nearer ones higher up and twice as fast."""
     w,h=size; matte=sky_matte(source,mask,size); hy=int(horizon*h)
     rows=int(np.nonzero(matte.max(1)>.02)[0].max())+1
     a=np.asarray(ImageOps.fit(source.convert('RGB'),size),np.float32)
     low=matte[max(0,hy-h//8):hy]>.9; haze=a[max(0,hy-h//8):hy][low].mean(0) if low.any() else np.array([255,255,255],np.float32)
-    strips=[]
+    strips={}
     # base = where a cloud's flat bottom sits, as a fraction of the sky's height; scale 1 = as wide as it is on its sheet.
-    for sheet,v,gap,bases,scale,tint in ((far,1,.06,(.93,.84,.97,.78),.6,.22),(near,2,.1,(.42,.24,.6,.33,.5,.2,.55),.95,0)):
-        T=v*CLOUD_N; c=np.zeros((rows,T,4),np.float32); sprites=cut_clouds(sheet); placed=[]; used=0
-        while True:   # line clouds up with a gap after each until the strip is full
+    for sheet,v,gap,bases,scale,tint in ((far,1,.0,(.93,.84,.97,.78),.65,.22),(near,1,.04,(.72,.6,.8,.66),.62,.12),(near,2,-.05,(.46,.3,.6,.38,.52,.27,.56),1.2,0)):
+        T=v*CLOUD_N; c=strips.setdefault(v,np.zeros((rows,T,4),np.float32)); sprites=cut_clouds(sheet); placed=[]; used=0
+        while True:   # line clouds up with a gap (or, below 0, an overlap) after each until the strip is full
             k=len(placed); s=sprites[k%len(sprites)]
             if k//len(sprites)%2: s=s[:,::-1]                          # a repeat is mirrored
             base=bases[k%len(bases)]*hy; z=scale*w/sheet.width*(.9+.2*(k*.618%1)); z=min(z,.95*base/s.shape[0])   # never cut off at the top
@@ -236,15 +236,14 @@ def cloud_layers(source, mask, far, near, horizon, size=(W,H)):
             used+=tw+gap*w
             if placed and used>T: break
             placed.append((s,base,tw,th))
-        uneven=np.array([1+.6*math.sin(k*2.4) for k in range(len(placed))]); gaps=max(0,T-sum(p[2] for p in placed))*uneven/uneven.sum(); left=0
+        uneven=np.array([1+.6*math.sin(k*2.4) for k in range(len(placed))]); gaps=(T-sum(p[2] for p in placed))*uneven/uneven.sum(); left=0
         for (s,base,tw,th),space in zip(placed,gaps):
             i=np.dstack([np.asarray(Image.fromarray(np.ascontiguousarray(s[...,b])).resize((tw,th),Image.Resampling.BICUBIC),np.float32) for b in range(4)])
             i[...,:3]=np.minimum(i[...,:3],i[...,3:]); i[...,:3]=i[...,:3]*(1-tint)+i[...,3:]/255*haze*tint
             y=round(base)-th; i=i[:max(0,rows-y)]
             xs=(np.arange(tw)+round(left))%T; left+=tw+space; d=c[y:y+len(i)]
             d[:,xs]=i+d[:,xs]*(1-i[...,3:]/255)
-        strips.append((v,c.round().astype(np.uint8)))
-    return strips,np.uint16(matte[:rows,:,None]*256)
+    return [(v,c.round().astype(np.uint8)) for v,c in strips.items()],np.uint16(matte[:rows,:,None]*256)
 
 def draw_clouds(img, index, layers):
     """Slides both strips a whole number of pixels to the right and lays them over the sky."""

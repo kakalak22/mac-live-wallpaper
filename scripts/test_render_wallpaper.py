@@ -115,8 +115,9 @@ sc = np.asarray(scene); at = lambda i: np.asarray(draw_clouds(scene, i, layers))
 assert CLOUD_N % N == 0, 'the other effects still loop inside the longer cloud loop'
 assert np.array_equal(at(0), at(CLOUD_N)) and not np.array_equal(at(0), at(N)), 'clouds loop exactly, once per CLOUD_N'
 wide = cloud_layers(scene, cmask, sheet([(20, 60, 420, 140), (200, 200, 620, 290)]), near_sheet, .5, (w, h))
-far_strip = wide[0][0][1]
-assert .1 < (far_strip[..., 3].max(0) == 0).mean() < .6, 'wide distant banks keep blue gaps between them'
+for v, strip in wide[0]:
+    cover = (strip[..., 3] > 128).mean()
+    assert .15 < cover < .75, f'plenty of cloud, but blue sky still shows through: {cover:.2f}'
 seen = False
 for i in range(0, CLOUD_N, 180):
     f = at(i); seen |= not np.array_equal(f[:80], sc[:80])
