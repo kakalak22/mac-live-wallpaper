@@ -190,7 +190,7 @@ def key_clouds(sheet):
     return rgba[ys.min():ys.max()+1,xs.min():xs.max()+1]
 
 def sky_matte(source, mask, size=(W,H)):
-    """0..1 weight of open sky: white in the rough `mask` and coloured like the sky around it, so leaves and poles stay in front."""
+    """0..1 share of open sky in each pixel, and the sky's own colour there. Sky is white in the rough `mask` and coloured like the sky around it, so leaves and poles stay in front."""
     w,h=size; q=max(1,h//270)
     rough=ImageOps.fit(mask.convert('L'),size)
     if not np.asarray(rough).max()>127: raise ValueError('cloud mask has no white pixels')
@@ -201,16 +201,20 @@ def sky_matte(source, mask, size=(W,H)):
         for r in (4,48):   # down, then across
             c=np.cumsum(np.pad(x,((r+1,r),(0,0))),0,dtype=np.float64); x=((c[2*r+1:]-c[:-2*r-1])/(2*r+1)).T
         return np.asarray(Image.fromarray(np.float32(x)).resize(size,Image.Resampling.BILINEAR))
-    matte=rough
-    for _ in range(3):   # each pass estimates the local sky colour from what still counts as sky
-        n=blur(matte)+1e-4
-        far=np.max([np.abs(a[...,c]-blur(a[...,c]*matte)/n) for c in range(3)],0)
-        matte=rough*(1-np.clip((far-18)/30,0,1))
-    return matte
+    # Start from each row's median, as sky fills most of it; then follow local colour, counting only pixels that clearly match.
+    seen=[y for y in range(h) if (rough[y]>.5).any()]
+    row=np.array([np.median(a[y][rough[y]>.5],axis=0) for y in seen])
+    row=np.stack([np.interp(np.arange(h),seen,row[:,c]) for c in range(3)],1)[:,None].astype(np.float32)
+    sky,limit=row,(40,40)
+    for _ in range(4):
+        sure=rough*(1-np.clip((np.abs(a-sky).max(-1)-limit[0])/limit[1],0,1)); limit=(18,30)
+        n=blur(sure)[...,None]; sky=(np.dstack([blur(a[...,c]*sure) for c in range(3)])+.02*row)/(n+.02)
+    matte=rough*(1-np.clip((np.abs(a-sky).max(-1)-14)/110,0,1))   # wide ramp: a leaf edge is part leaf, part sky
+    return matte,sky
 
 def cloud_layers(source, mask, first, second, horizon, size=(W,H)):
     """One endless strip of sky: the two cloudscapes in turn, their thin ends overlapping, bottoms just above the horizon."""
-    w,h=size; matte=sky_matte(source,mask,size); hy=int(horizon*h)
+    w,h=size; matte,sky=sky_matte(source,mask,size); hy=int(horizon*h)
     rows=int(np.nonzero(matte.max(1)>.02)[0].max())+1
     plates=[key_clouds(first),key_clouds(second)]
     count=2*max(1,round(CLOUD_N/(1.4*w))); step=CLOUD_N/count; tw=round(step*1.13)   # 2 at 4K: more would repeat within one screen
@@ -222,14 +226,14 @@ def cloud_layers(source, mask, first, second, horizon, size=(W,H)):
         y=round(hy*.985)-th; i=i[max(0,-y):]; y=max(0,y); i=i[:max(0,rows-y)]
         xs=(np.arange(tw)+round(k*step))%CLOUD_N; d=c[y:y+len(i)]
         d[:,xs]=i+d[:,xs]*(1-i[...,3:]/255)
-    return c.round().astype(np.uint8),np.uint16(matte[:rows,:,None]*256)
+    return c.round().astype(np.uint8),np.int32(matte[:rows,:,None]*256),np.int32(sky[:rows].clip(0,255))
 
 def draw_clouds(img, index, layers):
-    """Slides the strip one pixel per frame to the right and lays it over the sky."""
-    strip,m=layers; out=np.array(img.convert('RGB')); w=out.shape[1]; rows=len(m); T=strip.shape[1]; x=-index%T
+    """Slides the strip one pixel per frame to the right and puts it in place of the sky's share of each pixel."""
+    strip,m,sky=layers; out=np.array(img.convert('RGB')); w=out.shape[1]; rows=len(m); T=strip.shape[1]; x=-index%T
     c=strip[:,x:x+w] if x+w<=T else np.concatenate([strip[:,x:],strip[:,:x+w-T]],1)
-    c=(c*m+128)>>8
-    out[:rows]=np.minimum((out[:rows].astype(np.uint16)*(255-c[...,3:])+127)//255+c[...,:3],255)
+    c=c.astype(np.int32)
+    out[:rows]=np.clip(out[:rows]+(((c[...,:3]*255-c[...,3:]*sky)//255*m+128)>>8),0,255)   # not a plain overlay: that left a halo of old sky around leaves
     return Image.fromarray(out)
 
 def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_mask=None, firefly_mask=None, cloud_mask=None, cloud_a=None, cloud_b=None):
@@ -361,7 +365,7 @@ def main():
             Image.composite(Image.blend(src,Image.new('RGB',src.size,(180,255,0)),.5),src,m).save('work/firefly-mask-overlay.jpg',quality=90)
         if args.cloud_mask:  # cyan = where clouds show, after leaves and poles are taken out
             src=ImageOps.fit(Image.open(args.source).convert('RGB'),(1920,1080))
-            m=Image.fromarray(np.uint8(sky_matte(src,Image.open(args.cloud_mask),src.size)*255))
+            m=Image.fromarray(np.uint8(sky_matte(src,Image.open(args.cloud_mask),src.size)[0]*255))
             Image.composite(Image.blend(src,Image.new('RGB',src.size,(0,230,255)),.5),src,m).save('work/cloud-mask-overlay.jpg',quality=90)
         a=np.asarray(frame(0),dtype=np.int16);b=np.asarray(frame(length),dtype=np.int16)
         assert np.array_equal(a,b),'Loop period mismatch'

@@ -49,13 +49,15 @@ Work only inside the capture output directory. Do not modify repository files.
    With \`clouds\`, the clouds are separate images, so source.png must show a completely EMPTY sky: a smooth gradient with
    no clouds, haze streaks, birds or sun disk, even though the concept mentions clouds. Then generate two more images (only with \`clouds\`):
    \`cloud-a.png\` and \`cloud-b.png\`, two different cloudscapes in the same light and scale. Match the structure and painting style of
-   the examples in \`<worktree>/scripts/cloud-refs/\` (day.jpg, sunset.jpg), but draw new arrangements:
+   ONE example, \`<worktree>/scripts/cloud-refs/day.jpg\` for a blue daytime sky or \`sunset.jpg\` for a warm one (do not open the other,
+   its colours would leak in), but draw new arrangements:
    - ONE connected sky, never separate evenly spaced puffs: one or two dominant masses merging with their neighbours, ragged holes where
      the sky shows, thin brushed bridges and shreds between them, small flat rows toward the bottom (perspective to the horizon).
    - It spans nearly the full width and height, thins out to shreds at the left and right ends, and touches no border.
    - Same hand as source.png: painted anime film background, 3-4 clear tones, crisp billowing lit edges, broad soft shadows,
      wispy tails. Not a photograph, no cotton balls, no outlines.
-   - Lit like source.png (same sun side; at sunset cream and peach with rose shadows, no blue in them). Shadows stay light.
+   - Lit like source.png, same sun side. Daytime: pure white lit faces, pale blue-lavender shadows, no pink or cream.
+     Sunset: cream and peach with rose shadows, no blue. Shadows stay light.
    - 16:9 on a perfectly flat uniform blue #1464DC backdrop, also inside the holes; no gradient, horizon, sun or text.
 2. Look at source.png. $effects_rule
    Estimate \`--horizon\`: the fraction of image height (0.05-0.95) where sky meets ground/water.

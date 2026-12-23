@@ -105,12 +105,12 @@ for empty in (BLUE, (90, 90, 90)):
 
 scene = Image.new('RGB', (w, h), (90, 140, 200)); scene.paste((60, 120, 40), (0, h // 2, w, h)); scene.paste((40, 30, 30), (200, 30, 206, h // 2))
 cmask = Image.new('L', (w, h)); cmask.paste(255, (0, 0, w, h // 2))   # rough: the pole is inside the white area
-matte = sky_matte(scene, cmask, (w, h))
+matte = sky_matte(scene, cmask, (w, h))[0]
 assert matte[20:60, 20:180].min() > .95 and matte[40:80, 202:204].max() < .05, 'sky shows clouds, the pole in front of it does not'
 bushy = scene.copy(); bushy.paste((20, 90, 60), (120, 40, 160, 80))   # foliage wrongly left white in the rough mask
-assert sky_matte(bushy, cmask, (w, h))[45:75, 125:155].max() < .05, 'a clump of leaves is not sky, even deep inside it'
+assert sky_matte(bushy, cmask, (w, h))[0][45:75, 125:155].max() < .05, 'a clump of leaves is not sky, even deep inside it'
 warm = Image.fromarray(np.repeat(np.linspace((120, 90, 160), (255, 170, 90), h // 2).round().astype(np.uint8)[:, None], w, 1))
-assert sky_matte(warm.resize((w, h)), Image.new('L', (w, h), 255), (w, h))[5:-5].min() > .8, 'a sunset gradient is still sky'
+assert sky_matte(warm.resize((w, h)), Image.new('L', (w, h), 255), (w, h))[0][5:-5].min() > .8, 'a sunset gradient is still sky'
 layers = cloud_layers(scene, cmask, plate_a, plate_b, .5, (w, h))
 sc = np.asarray(scene); at = lambda i: np.asarray(draw_clouds(scene, i, layers))
 assert CLOUD_N % N == 0, 'the other effects still loop inside the longer cloud loop'
@@ -118,6 +118,13 @@ assert np.array_equal(at(0), at(CLOUD_N)) and not np.array_equal(at(0), at(N)), 
 alpha = layers[0][..., 3]
 assert alpha.shape[1] == CLOUD_N and .3 < (alpha > 128).mean() < .9, 'a full sky of cloud with blue showing through'
 assert (alpha.max(0) > 128).mean() > .97, 'plates overlap: no empty column between them, also where the strip wraps'
+# A half-transparent leaf edge keeps its leaf half; the blue half becomes cloud, so no blue halo around trees.
+leaf, blue_sky = np.array([60, 120, 40]), np.array([90, 140, 200])
+edge = scene.copy(); edge.paste(tuple(int(v) for v in (leaf + blue_sky) // 2), (100, 20, 103, 80))
+strip, m, under = cloud_layers(edge, cmask, plate_a, plate_b, .5, (w, h))
+white = np.full_like(strip, 255)
+got = np.asarray(draw_clouds(edge, 0, (white, m, under)))[50, 101].astype(int)
+assert (np.abs(got - (leaf + 255) / 2) < 28).all(), f'leaf edge over a white cloud should be half leaf, half white: {got}'
 seen = False
 for i in range(0, CLOUD_N, 180):
     f = at(i); seen |= not np.array_equal(f[:80], sc[:80])
