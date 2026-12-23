@@ -1,19 +1,21 @@
-"""Deterministic 20-second loop over a still image; source geometry remains fixed.
+"""Deterministic 20-second loop (3 minutes with clouds) over a still image; source geometry remains fixed.
 
-Effects (--effects, comma list): rain, snow, water, stars, petals, fireflies, clouds. Fog and neon shimmer are always on.
+Effects (--effects, comma list): rain, snow, water, stars, petals, fireflies, clouds. Fog and neon shimmer are on unless clouds are used.
 Water ripples everything below --horizon unless --water-mask (white = water) limits it to the real water surface.
 Rain falls over the whole frame unless --rain-mask (white = outdoors, e.g. window glass) limits where it shows.
 Petals fall from the blossom canopies marked by --petal-mask (white), in the blossoms' own colour.
 Fireflies wander and blink over the grass/bushes marked by --firefly-mask (white).
-Clouds: the painted sky marked by --cloud-mask (white) drifts slowly sideways.
-Every moving part repeats with a period that divides N, so frame N == frame 0 (checked by --preview).
+Clouds: the source has an empty sky; clouds painted on flat blue sheets (--cloud-far, --cloud-near) drift behind
+everything outside the rough sky area in --cloud-mask (white). Slow drift needs a longer loop: CLOUD_N frames.
+Every moving part repeats with a period that divides the loop, so its last frame leads into frame 0 (checked by --preview).
 """
-import argparse, json, math, subprocess, time
+import argparse, json, math, multiprocessing, os, subprocess, time
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps, ImageDraw, ImageChops, ImageFilter
 
 W, H, FPS, N = 3840, 2160, 30, 600
+CLOUD_N = 5400  # multiple of N; clouds move whole pixels per frame, so a strip v*CLOUD_N px wide loops exactly
 FW, FH = 960, 540
 EFFECTS = {'rain', 'snow', 'water', 'stars', 'petals', 'fireflies', 'clouds'}
 
@@ -167,35 +169,94 @@ def draw_fireflies(img, index, flies):
         d.ellipse(box,fill=(int(200*g),int(255*g),int(110*g)))
     return ImageChops.screen(img.convert('RGB'),layer)
 
-def cloud_field(mask, size=(W,H)):
-    """Feathered 0..1 sky weight from white `mask` pixels, so the drift fades out at the skyline."""
-    m=ImageOps.fit(mask.convert('L'),size)
-    if not np.asarray(m).max()>127: raise ValueError('cloud mask has no white pixels')
-    return np.asarray(m.filter(ImageFilter.GaussianBlur(max(1,.004*size[1]))),np.float32)/255
+def cut_clouds(sheet):
+    """Cuts each separate cloud out of a flat blue sheet, as premultiplied RGBA arrays in reading order."""
+    a=np.asarray(sheet.convert('RGB'),np.float32); h,w=a.shape[:2]
+    bg=np.median(np.concatenate([a[:8].reshape(-1,3),a[-8:].reshape(-1,3)]),0)
+    if bg[2]-bg[0]<120: raise ValueError('cloud sheet needs a flat, strongly blue backdrop')
+    al=np.clip((a[...,0]-bg[0]-5)/(145-bg[0]),0,1)                     # clouds have red, the backdrop has almost none
+    grey=1-np.clip((a[...,2]-a[...,0]-85)/(bg[2]-bg[0]-85),0,1)        # shaded parts are far less blue than the backdrop
+    soft=np.asarray(Image.fromarray(np.uint8(grey*255)).filter(ImageFilter.GaussianBlur(w/84)),np.float32)/255
+    al=np.maximum(al,grey*np.clip((soft-.55)/.4,0,1))[...,None]        # solid inside, feathery only at the rim
+    rgba=np.dstack([np.clip(a-(1-al)*bg,0,255*al),al*255]).round().astype(np.uint8)
+    # Label on a small, widened mask so loose wisps stay with their cloud.
+    q=4; small=Image.fromarray(np.uint8((rgba[...,3]>12)*255)).resize((w//q,h//q),Image.Resampling.BOX).point(lambda v:255*(v>60)).filter(ImageFilter.MaxFilter(5))
+    sprites=[]
+    while True:
+        ys,xs=np.nonzero(np.asarray(small)==255)
+        if not len(ys): break
+        ImageDraw.floodfill(small,(int(xs[0]),int(ys[0])),128)
+        one=np.asarray(small)==128; small=small.point(lambda v:0 if v==128 else v)
+        if one.sum()<.002*one.size: continue
+        cut=rgba*np.asarray(Image.fromarray(one).resize((w,h),Image.Resampling.NEAREST))[...,None]
+        ys,xs=np.nonzero(cut[...,3]>4)
+        sprites.append(cut[ys.min():ys.max()+1,xs.min():xs.max()+1])
+    if not sprites: raise ValueError('cloud sheet has no clouds')
+    return sprites
 
-def drift_clouds(img, index, sky, drift=.01):  # .02 showed doubled cloud edges mid-loop
-    """Slide the painted sky sideways; two copies half a loop apart crossfade so frame N == frame 0."""
-    a=np.asarray(img.convert('RGB'),np.float32); w=a.shape[1]; p=(index%N)/N
-    out=np.zeros_like(a)
-    for ph in (p,(p+.5)%1):
-        off=drift*w*ph; i=int(off); f=off-i
-        # shortcut: the frame's left edge repeats its first column (up to drift*w px), fine while drift stays small.
-        x=np.arange(w)-i
-        # Each copy shows alone most of the loop; the hand-over (where edges double) is a short smoothstep, weights sum to 1.
-        k=min(1,max(0,(.5-abs(2*ph-1))/.3+.5)); wt=k*k*(3-2*k)
-        out+=(a[:,np.clip(x,0,w-1)]*(1-f)+a[:,np.clip(x-1,0,w-1)]*f)*wt
-    m=sky[:,:,None]
-    return Image.fromarray(np.uint8(np.clip(a*(1-m)+out*m+.5,0,255)))
+def sky_matte(source, mask, size=(W,H)):
+    """0..1 weight of open sky: white in the rough `mask` and coloured like the sky around it, so leaves and poles stay in front."""
+    w,h=size; q=max(1,h//270)
+    rough=ImageOps.fit(mask.convert('L'),size)
+    if not np.asarray(rough).max()>127: raise ValueError('cloud mask has no white pixels')
+    a=np.asarray(ImageOps.fit(source.convert('RGB'),size),np.float32)
+    rough=np.asarray(rough.filter(ImageFilter.GaussianBlur(h/1080)),np.float32)/255
+    def blur(x):   # wide but low, as sky colour changes mostly with height; by hand because Pillow cannot blur float images
+        x=np.asarray(Image.fromarray(np.float32(x)).resize((w//q,h//q),Image.Resampling.BOX))
+        for r in (4,48):   # down, then across
+            c=np.cumsum(np.pad(x,((r+1,r),(0,0))),0,dtype=np.float64); x=((c[2*r+1:]-c[:-2*r-1])/(2*r+1)).T
+        return np.asarray(Image.fromarray(np.float32(x)).resize(size,Image.Resampling.BILINEAR))
+    matte=rough
+    for _ in range(3):   # each pass estimates the local sky colour from what still counts as sky
+        n=blur(matte)+1e-4
+        far=np.max([np.abs(a[...,c]-blur(a[...,c]*matte)/n) for c in range(3)],0)
+        matte=rough*(1-np.clip((far-18)/30,0,1))
+    return matte
 
-def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_mask=None, firefly_mask=None, cloud_mask=None):
+def cloud_layers(source, mask, far, near, horizon, size=(W,H)):
+    """Two endless strips of clouds: distant ones low over the horizon, nearer ones higher up and twice as fast."""
+    w,h=size; matte=sky_matte(source,mask,size); hy=int(horizon*h)
+    rows=int(np.nonzero(matte.max(1)>.02)[0].max())+1
+    a=np.asarray(ImageOps.fit(source.convert('RGB'),size),np.float32)
+    low=matte[max(0,hy-h//8):hy]>.9; haze=a[max(0,hy-h//8):hy][low].mean(0) if low.any() else np.array([255,255,255],np.float32)
+    strips=[]
+    # base = where a cloud's flat bottom sits, as a fraction of the sky's height; scale 1 = as wide as it is on its sheet.
+    for sheet,v,gap,bases,scale,tint in ((far,1,.25,(.93,.84,.97,.78),.75,.22),(near,2,.3,(.42,.24,.6,.33,.5,.2,.55),.95,0)):
+        T=v*CLOUD_N; c=np.zeros((rows,T,4),np.float32); sprites=cut_clouds(sheet); slots=round(T/(gap*w))
+        sheet_w=sheet.width
+        for k in range(slots):
+            s=sprites[k%len(sprites)]
+            if k//len(sprites)%2: s=s[:,::-1]                          # a repeat is mirrored
+            base=bases[k%len(bases)]*hy; z=scale*w/sheet_w*(.9+.2*(k*.618%1)); z=min(z,.95*base/s.shape[0])   # never cut off at the top
+            tw,th=max(1,round(s.shape[1]*z)),max(1,round(s.shape[0]*z))
+            i=np.dstack([np.asarray(Image.fromarray(np.ascontiguousarray(s[...,b])).resize((tw,th),Image.Resampling.BICUBIC),np.float32) for b in range(4)])
+            i[...,:3]=np.minimum(i[...,:3],i[...,3:]); i[...,:3]=i[...,:3]*(1-tint)+i[...,3:]/255*haze*tint
+            y=round(base)-th; i=i[:max(0,rows-y)]
+            xs=(np.arange(tw)+round((k+.25*math.sin(k*2.4))*T/slots))%T; d=c[y:y+len(i)]
+            d[:,xs]=i+d[:,xs]*(1-i[...,3:]/255)
+        strips.append((v,c.round().astype(np.uint8)))
+    return strips,np.uint16(matte[:rows,:,None]*256)
+
+def draw_clouds(img, index, layers):
+    """Slides both strips a whole number of pixels to the right and lays them over the sky."""
+    strips,m=layers; out=np.array(img.convert('RGB')); w=out.shape[1]; rows=len(m); o=out[:rows].astype(np.uint16)
+    for v,strip in strips:
+        T=strip.shape[1]; x=-v*index%T
+        c=strip[:,x:x+w] if x+w<=T else np.concatenate([strip[:,x:],strip[:,:x+w-T]],1)
+        c=(c*m+128)>>8
+        o=(o*(255-c[...,3:])+127)//255+c[...,:3]
+    out[:rows]=np.minimum(o,255)
+    return Image.fromarray(out)
+
+def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_mask=None, firefly_mask=None, cloud_mask=None, cloud_far=None, cloud_near=None):
     base,neon,fogmask,modes,drops,flakes,stars,meteor,water=prepare(source, horizon, water_mask)
     # Feathered like the water mask so rain fades out at window frames instead of cutting off.
     rainmask=ImageOps.fit(Image.open(rain_mask).convert('L'),(W,H),method=Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(4)) if rain_mask else None
     petals=petal_field(Image.open(source),Image.open(petal_mask),(W,H)) if 'petals' in effects else None
     flies=firefly_field(Image.open(firefly_mask),(W,H)) if 'fireflies' in effects else None
-    sky=cloud_field(Image.open(cloud_mask),(W,H)) if 'clouds' in effects else None
+    sky=cloud_layers(Image.open(source),Image.open(cloud_mask),Image.open(cloud_far),Image.open(cloud_near),horizon) if 'clouds' in effects else None
     def frame(index):
-        index=index%N
+        step=index; index=index%N
         theta=2*math.pi*index/N
         clouds=np.zeros((FH,FW),np.float32)
         for phase,freq,amp in modes:
@@ -206,10 +267,10 @@ def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_ma
         fogimg=Image.fromarray(fog).resize((W,H),Image.Resampling.BILINEAR)
         amount=.036+.018*math.sin(theta*2+.7)+.008*math.sin(theta*7)
         lit=neon.point(lambda v: round(v*amount))
-        out=ImageChops.add(drift_clouds(base,index,sky) if sky is not None else base,lit)
+        out=draw_clouds(base,step,sky) if sky else ImageChops.add(base,lit)
         if 'water' in effects:
             out=Image.fromarray(apply_water(np.asarray(out),theta,water))
-        out=ImageChops.screen(out,fogimg)
+        if not sky: out=ImageChops.screen(out,fogimg)   # daylight: city haze and neon would only dirty the clouds
         overlay=Image.new('RGB',(W,H))
         draw=ImageDraw.Draw(overlay)
         if 'stars' in effects:
@@ -246,6 +307,16 @@ def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_ma
         return draw_fireflies(out,index,flies) if flies else out
     return frame
 
+def render_args(args):
+    """The options of a parsed command, minus the paths and --preview, to repeat it as the full render."""
+    return [x for k,v in args.items() if v is not None and k not in ('source','output','preview') for x in ('--'+k.replace('_','-'),str(v))]
+
+def start_worker(*args):
+    global worker_frame
+    worker_frame=renderer(*args)
+
+def worker_bytes(index): return worker_frame(index).tobytes()
+
 def main():
     ap=argparse.ArgumentParser(); ap.add_argument('source');ap.add_argument('output'); ap.add_argument('--preview',action='store_true')
     ap.add_argument('--effects',default='rain',help='comma list of: '+','.join(sorted(EFFECTS)))
@@ -254,7 +325,9 @@ def main():
     ap.add_argument('--water-mask',help='PNG same framing as source; white = water surface that may ripple, black = everything else')
     ap.add_argument('--petal-mask',help='PNG same framing as source; white = blossom canopy where petals start')
     ap.add_argument('--firefly-mask',help='PNG same framing as source; white = grass/bushes where fireflies fly')
-    ap.add_argument('--cloud-mask',help='PNG same framing as source; white = sky whose painted clouds drift')
+    ap.add_argument('--cloud-mask',help='PNG same framing as source; white = sky (rough is fine around leaves), black = everything else')
+    ap.add_argument('--cloud-far',help='distant clouds painted on a flat blue sheet')
+    ap.add_argument('--cloud-near',help='nearer clouds painted on a flat blue sheet')
     args=ap.parse_args()
     effects=set(filter(None,args.effects.split(',')))
     if not effects<=EFFECTS: ap.error(f'unknown effects: {sorted(effects-EFFECTS)}')
@@ -269,15 +342,19 @@ def main():
     if 'fireflies' in effects and not args.firefly_mask: ap.error('fireflies needs --firefly-mask')
     if args.firefly_mask and 'fireflies' not in effects: ap.error('--firefly-mask needs the fireflies effect')
     if args.firefly_mask and not Path(args.firefly_mask).is_file(): ap.error(f'no such file: {args.firefly_mask}')
-    if 'clouds' in effects and not args.cloud_mask: ap.error('clouds needs --cloud-mask')
-    if args.cloud_mask and 'clouds' not in effects: ap.error('--cloud-mask needs the clouds effect')
-    if args.cloud_mask and not Path(args.cloud_mask).is_file(): ap.error(f'no such file: {args.cloud_mask}')
-    frame=renderer(args.source,effects,args.horizon,args.water_mask,args.rain_mask,args.petal_mask,args.firefly_mask,args.cloud_mask)
+    clouds=[args.cloud_mask,args.cloud_far,args.cloud_near]
+    if 'clouds' in effects and not all(clouds): ap.error('clouds needs --cloud-mask, --cloud-far and --cloud-near')
+    if any(clouds) and 'clouds' not in effects: ap.error('--cloud-mask, --cloud-far and --cloud-near need the clouds effect')
+    for p in filter(None,clouds):
+        if not Path(p).is_file(): ap.error(f'no such file: {p}')
+    setup=(args.source,effects,args.horizon,args.water_mask,args.rain_mask,args.petal_mask,args.firefly_mask,*clouds)
+    length=CLOUD_N if 'clouds' in effects else N
     out=Path(args.output);out.parent.mkdir(parents=True,exist_ok=True)
     if args.preview:
+        frame=renderer(*setup)
         Path('work').mkdir(exist_ok=True)
         shots=[]
-        for i in (0,150,300,450):
+        for i in range(0,length,length//4):
             im=frame(i); im.save(f'work/preview-{i:03}.jpg',quality=90);shots.append(im.resize((960,540)))
         sheet=Image.new('RGB',(1920,1080))
         for k,im in enumerate(shots):sheet.paste(im,((k%2)*960,(k//2)*540))
@@ -298,25 +375,34 @@ def main():
             src=ImageOps.fit(Image.open(args.source).convert('RGB'),(1920,1080))
             m=ImageOps.fit(Image.open(args.firefly_mask).convert('L'),(1920,1080))
             Image.composite(Image.blend(src,Image.new('RGB',src.size,(180,255,0)),.5),src,m).save('work/firefly-mask-overlay.jpg',quality=90)
-        if args.cloud_mask:  # cyan = sky whose clouds drift
+        if args.cloud_mask:  # cyan = where clouds show, after leaves and poles are taken out
             src=ImageOps.fit(Image.open(args.source).convert('RGB'),(1920,1080))
-            m=ImageOps.fit(Image.open(args.cloud_mask).convert('L'),(1920,1080))
+            m=Image.fromarray(np.uint8(sky_matte(src,Image.open(args.cloud_mask),src.size)*255))
             Image.composite(Image.blend(src,Image.new('RGB',src.size,(0,230,255)),.5),src,m).save('work/cloud-mask-overlay.jpg',quality=90)
-        a=np.asarray(frame(0),dtype=np.int16);b=np.asarray(frame(600),dtype=np.int16)
+        a=np.asarray(frame(0),dtype=np.int16);b=np.asarray(frame(length),dtype=np.int16)
         assert np.array_equal(a,b),'Loop period mismatch'
         metrics={}
-        for i,j in [(599,0),(0,1),(149,150),(299,300),(449,450)]:
+        for i,j in [(length-1,0),(0,1),*((i-1,i) for i in range(length//4,length,length//4))]:
             delta=np.abs(np.asarray(frame(i),dtype=np.int16)-np.asarray(frame(j),dtype=np.int16))
             metrics[f'{i}-{j}']={'mean_absolute_difference':float(delta.mean()),'p99':float(np.percentile(delta,99))}
-        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,'rain_mask':args.rain_mask,'petal_mask':args.petal_mask,'firefly_mask':args.firefly_mask,'cloud_mask':args.cloud_mask,'transitions':metrics},indent=2))
+        Path('work/loop-validation.json').write_text(json.dumps({'period_exact':True,'effects':sorted(effects),'horizon':args.horizon,'water_mask':args.water_mask,'rain_mask':args.rain_mask,'petal_mask':args.petal_mask,'firefly_mask':args.firefly_mask,'cloud_mask':args.cloud_mask,'frames':length,'render_args':render_args(vars(args)),'transitions':metrics},indent=2))
         print(json.dumps(metrics),flush=True); return
-    cmd=['ffmpeg','-hide_banner','-loglevel','warning','-y','-f','rawvideo','-pixel_format','rgb24','-video_size',f'{W}x{H}','-framerate',str(FPS),'-i','pipe:0','-an','-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-r',str(FPS),'-frames:v',str(N),'-movflags','+faststart','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709',str(out)]
+    cmd=['ffmpeg','-hide_banner','-loglevel','warning','-y','-f','rawvideo','-pixel_format','rgb24','-video_size',f'{W}x{H}','-framerate',str(FPS),'-i','pipe:0','-an','-c:v','libx264','-preset','fast','-crf','18','-pix_fmt','yuv420p','-r',str(FPS),'-frames:v',str(length),'-movflags','+faststart','-color_primaries','bt709','-color_trc','bt709','-colorspace','bt709',str(out)]
     process=subprocess.Popen(cmd,stdin=subprocess.PIPE)
     start=time.monotonic()
     try:
-        for i in range(N):
-            process.stdin.write(frame(i).tobytes())
-            if i%30==0:print(f'{i}/{N} frames; {time.monotonic()-start:.1f}s',flush=True)
+        def write(i,data):
+            process.stdin.write(data)
+            if i%30==0:print(f'{i}/{length} frames; {time.monotonic()-start:.1f}s',flush=True)
+        if length==N:
+            frame=renderer(*setup)
+            for i in range(N): write(i,frame(i).tobytes())
+        else:   # nine times the frames: share them out, a batch at a time so finished frames never pile up in memory
+            jobs=max(1,min(6,(os.cpu_count() or 2)-2))
+            with multiprocessing.get_context('spawn').Pool(jobs,start_worker,setup) as pool:
+                for first in range(0,length,jobs*4):
+                    batch=range(first,min(length,first+jobs*4))
+                    for i,data in zip(batch,pool.imap(worker_bytes,batch)): write(i,data)
         process.stdin.close()
         if process.wait():raise RuntimeError('Encoding failed')
     except BaseException:

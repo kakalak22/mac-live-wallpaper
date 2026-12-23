@@ -33,9 +33,9 @@ Tạo wallpaper mới bằng crewAI + Codex (cần [crewai-workflow](../crewai-w
 scripts/make-wallpaper.sh "misty cyberpunk harbor at dawn" cyber-harbor
 ```
 
-Codex tạo ảnh, `scripts/render_wallpaper.py` render loop 4K 20s, reviewer duyệt; PASS thì file vào thư viện, không thì nằm lại trong `/private/tmp/livewallpaper-*`. Mất khoảng 10 phút một video.
+Codex tạo ảnh, `scripts/render_wallpaper.py` render loop 4K 20s, reviewer duyệt; PASS thì file vào thư viện, không thì nằm lại trong `/private/tmp/livewallpaper-*`. Mất khoảng 10 phút một video. Riêng cảnh có `clouds` dài 3 phút để mây trôi chậm mà vẫn lặp khít: reviewer duyệt bản xem trước, script render sau khi PASS, tổng cộng khoảng 25 phút.
 
-Hiệu ứng: `rain` (mưa; cảnh trong nhà dùng mask để mưa chỉ rơi ngoài cửa sổ), `snow` (tuyết), `water` (mặt nước gợn), `stars` (sao lấp lánh + sao băng, chỉ hiện ở vùng trời tối), `petals` (cánh hoa rơi từ cây đang nở hoa, cần mask tán hoa), `fireflies` (đom đóm lập loè trên cỏ/bụi cây cảnh đêm, cần mask), `clouds` (mây vẽ trên trời trôi chậm sang ngang, cần mask bầu trời). Mặc định Codex tự chọn theo ảnh; muốn chỉ định thì `EFFECTS=snow,stars scripts/make-wallpaper.sh "..." ten-file`.
+Hiệu ứng: `rain` (mưa; cảnh trong nhà dùng mask để mưa chỉ rơi ngoài cửa sổ), `snow` (tuyết), `water` (mặt nước gợn), `stars` (sao lấp lánh + sao băng, chỉ hiện ở vùng trời tối), `petals` (cánh hoa rơi từ cây đang nở hoa, cần mask tán hoa), `fireflies` (đom đóm lập loè trên cỏ/bụi cây cảnh đêm, cần mask), `clouds` (mây vẽ riêng theo ảnh thật rồi cho trôi chậm sau cảnh; cảnh ban ngày hoặc hoàng hôn, trời thoáng). Mặc định Codex tự chọn theo ảnh; muốn chỉ định thì `EFFECTS=snow,stars scripts/make-wallpaper.sh "..." ten-file`.
 
 Định dạng nên dùng: HEVC (H.265) hoặc H.264, độ phân giải bằng màn hình, 30 fps. Không dùng GIF.
 

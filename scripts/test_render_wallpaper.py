@@ -1,10 +1,10 @@
-"""Run: python3 scripts/test_render_wallpaper.py  (prints OK). Checks the water effect only moves masked water and rain only shows inside its mask, petals fall from their canopy, fireflies blink over their mask, painted clouds drift only in the sky."""
+"""Run: python3 scripts/test_render_wallpaper.py  (prints OK). Checks the water effect only moves masked water and rain only shows inside its mask, petals fall from their canopy, fireflies blink over their mask, cloud layers drift only behind the sky mask."""
 import math, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 sys.path.insert(0, str(Path(__file__).parent))
-from render_wallpaper import water_field, apply_water, mask_layer, petal_field, draw_petals, firefly_field, draw_fireflies, cloud_field, drift_clouds, N
+from render_wallpaper import water_field, apply_water, mask_layer, petal_field, draw_petals, firefly_field, draw_fireflies, cut_clouds, sky_matte, cloud_layers, draw_clouds, render_args, N, CLOUD_N
 
 w, h, horizon = 320, 180, .5
 img = np.zeros((h, w, 3), np.uint8)
@@ -79,19 +79,47 @@ assert np.array_equal(np.asarray(draw_fireflies(dark, 0, [fly(160, .2), fly(170,
 try: firefly_field(Image.new('L', (w, h)), (w, h)); assert False, 'empty mask must raise'
 except ValueError: pass
 
-# Clouds: vertical stripes so a sideways drift changes pixels; sky = top half.
-striped = np.zeros((h, w, 3), np.uint8); striped[:, np.arange(w) % 10 < 5] = (230, 230, 240)
-skyimg = Image.fromarray(striped)
-cmask = Image.new('L', (w, h)); cmask.paste(255, (0, 0, w, h // 2))
-cm = cloud_field(cmask, (w, h))
-assert np.array_equal(np.asarray(drift_clouds(skyimg, 0, cm)), np.asarray(drift_clouds(skyimg, N, cm))), 'clouds loop exactly'
-for i in (0, 150, 300, 450):
-    assert np.array_equal(np.asarray(drift_clouds(skyimg, i, cm))[h // 2 + 20:], striped[h // 2 + 20:]), 'ground outside the sky mask must not move'
-assert not np.array_equal(np.asarray(drift_clouds(skyimg, 0, cm))[:h // 2 - 20], np.asarray(drift_clouds(skyimg, 150, cm))[:h // 2 - 20]), 'sky drifts'
-flat = Image.new('RGB', (w, h), (90, 140, 200))
-assert (np.abs(np.asarray(drift_clouds(flat, 77, cm)).astype(int) - (90, 140, 200)) <= 1).all(), 'a plain sky keeps its colour (crossfade weights sum to 1)'
-try: cloud_field(Image.new('L', (w, h)), (w, h)); assert False, 'empty mask must raise'
+# Clouds: sheets on the flat blue backdrop, a plain sky over green ground, and a dark pole standing in the sky.
+BLUE = (20, 100, 220)
+def sheet(boxes, col=(245, 245, 250)):
+    s = Image.new('RGB', (640, 360), BLUE)
+    for box in boxes: ImageDraw.Draw(s).ellipse(box, fill=col)
+    return s
+near_sheet, far_sheet = sheet([(40, 60, 240, 150), (330, 60, 600, 170), (150, 220, 380, 320)]), sheet([(30, 200, 300, 260), (340, 190, 620, 270)])
+sprites = cut_clouds(near_sheet)
+assert len(sprites) == 3, f'one sprite per separate cloud: {len(sprites)}'
+mid = sprites[0][sprites[0].shape[0] // 2, sprites[0].shape[1] // 2]
+assert mid[3] == 255 and mid[:3].min() > 235, f'cloud body is opaque and keeps its colour: {mid}'
+assert (sprites[0][..., :3] <= sprites[0][..., 3:]).all(), 'premultiplied, so no blue rim'
+shade = cut_clouds(sheet([(100, 60, 500, 300)], (150, 170, 205)))[0]
+assert shade[shade.shape[0] // 2, shade.shape[1] // 2, 3] > 250, 'grey-blue shade inside a cloud is not see-through'
+try: cut_clouds(Image.new('RGB', (640, 360), BLUE)); assert False, 'a sheet without clouds must raise'
 except ValueError: pass
+
+scene = Image.new('RGB', (w, h), (90, 140, 200)); scene.paste((60, 120, 40), (0, h // 2, w, h)); scene.paste((40, 30, 30), (200, 30, 206, h // 2))
+cmask = Image.new('L', (w, h)); cmask.paste(255, (0, 0, w, h // 2))   # rough: the pole is inside the white area
+matte = sky_matte(scene, cmask, (w, h))
+assert matte[20:60, 20:180].min() > .95 and matte[40:80, 202:204].max() < .05, 'sky shows clouds, the pole in front of it does not'
+bushy = scene.copy(); bushy.paste((20, 90, 60), (120, 40, 160, 80))   # foliage wrongly left white in the rough mask
+assert sky_matte(bushy, cmask, (w, h))[45:75, 125:155].max() < .05, 'a clump of leaves is not sky, even deep inside it'
+warm = Image.fromarray(np.repeat(np.linspace((120, 90, 160), (255, 170, 90), h // 2).round().astype(np.uint8)[:, None], w, 1))
+assert sky_matte(warm.resize((w, h)), Image.new('L', (w, h), 255), (w, h))[5:-5].min() > .8, 'a sunset gradient is still sky'
+layers = cloud_layers(scene, cmask, far_sheet, near_sheet, .5, (w, h))
+sc = np.asarray(scene); at = lambda i: np.asarray(draw_clouds(scene, i, layers))
+assert CLOUD_N % N == 0, 'the other effects still loop inside the longer cloud loop'
+assert np.array_equal(at(0), at(CLOUD_N)) and not np.array_equal(at(0), at(N)), 'clouds loop exactly, once per CLOUD_N'
+seen = False
+for i in range(0, CLOUD_N, 180):
+    f = at(i); seen |= not np.array_equal(f[:80], sc[:80])
+    assert np.array_equal(f[h // 2 + 5:], sc[h // 2 + 5:]), 'ground must not change'
+    assert (np.abs(f[40:80, 202:204].astype(int) - sc[40:80, 202:204]) < 12).all(), 'clouds pass behind the pole'
+assert seen, 'clouds cross the sky'
+jump = lambda i: np.abs(at(i).astype(int) - at(i + 1)).mean()
+assert jump(CLOUD_N - 1) <= 2 * max(jump(i) for i in range(0, 40)) + .01, 'no jump where the loop closes'
+try: sky_matte(scene, Image.new('L', (w, h)), (w, h)); assert False, 'empty mask must raise'
+except ValueError: pass
+assert render_args(dict(source='a', output='b', preview=True, effects='clouds', horizon=.5, cloud_mask='m.png', rain_mask=None)) == \
+    ['--effects', 'clouds', '--horizon', '0.5', '--cloud-mask', 'm.png'], 'the full render repeats the previewed options'
 
 import subprocess
 script = str(Path(__file__).parent / 'render_wallpaper.py')
@@ -100,5 +128,5 @@ assert r.returncode == 2 and 'petals needs --petal-mask' in r.stderr, r.stderr
 r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'fireflies'], capture_output=True, text=True)
 assert r.returncode == 2 and 'fireflies needs --firefly-mask' in r.stderr, r.stderr
 r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'clouds'], capture_output=True, text=True)
-assert r.returncode == 2 and 'clouds needs --cloud-mask' in r.stderr, r.stderr
+assert r.returncode == 2 and 'clouds needs --cloud-mask, --cloud-far and --cloud-near' in r.stderr, r.stderr
 print('OK')

@@ -3,6 +3,7 @@
 # EFFECTS (rain, snow, water, stars, petals, fireflies, clouds) pins the animation; unset, Codex picks from the image.
 # Codex (via crewai-workflow capture-only) generates an image and renders a 4K loop;
 # when the reviewer verdict is PASS the mp4 is moved into the wallpaper library.
+# With clouds the loop is 3 minutes, too long for the Codex time limit: the review covers the preview and this script renders after PASS.
 set -euo pipefail
 
 concept=${1:-}; name=${2:-}
@@ -15,7 +16,7 @@ effects=${EFFECTS:-}
 if [[ -n "$effects" ]]; then
   effects_rule="Use exactly \`--effects $effects\`."
 else
-  effects_rule="Choose \`--effects\` (comma list) from what is actually in source.png: rain (wet/rainy scene), snow (winter), water (a visible water surface; also set horizon), stars (dark night sky only), petals (blossoming trees such as cherry/peach/plum are clearly visible; needs petal-mask.png), fireflies (night or dusk scene with visible grass, bushes or stream banks; never daylight; needs firefly-mask.png), clouds (a large sky with soft painted clouds; needs cloud-mask.png; not with stars). Prefer 1-2 effects."
+  effects_rule="Choose \`--effects\` (comma list) from what is actually in source.png: rain (wet/rainy scene), snow (winter), water (a visible water surface; also set horizon), stars (dark night sky only), petals (blossoming trees such as cherry/peach/plum are clearly visible; needs petal-mask.png), fireflies (night or dusk scene with visible grass, bushes or stream banks; never daylight; needs firefly-mask.png), clouds (a daytime or sunset scene with a large open sky; not with stars; follow the cloud steps below). Prefer 1-2 effects."
 fi
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -42,6 +43,14 @@ Work only inside the capture output directory. Do not modify repository files.
 1. Use the built-in image generation tool (image_gen) to create ONE cinematic 16:9
    landscape desktop wallpaper matching the concept. Locked camera, no text, no logos,
    no watermark. Copy the generated PNG to \`<capture dir>/source.png\`.
+   If you use \`clouds\`, the clouds are separate images, so source.png must show a completely EMPTY sky: a smooth gradient with
+   no clouds, haze streaks, birds or sun disk, even though the concept mentions clouds. Then generate two more images:
+   \`cloud-near.png\` (4-6 separate clouds of different shapes, most wider than tall) and \`cloud-far.png\` (3-4 separate wide,
+   low, distant cloud banks). Match the layout and realism of the two examples in \`<worktree>/scripts/cloud-refs/\`, but draw new
+   shapes. Both images: 16:9, a perfectly flat uniform blue #1464DC backdrop with no gradient, wide blue gaps between clouds, nothing
+   touching the borders. Clouds must look like real photographed cumulus, not cartoon puffs: irregular asymmetric masses,
+   flatter shaded bases, crisp lit crowns mixed with torn feathery edges and thin wisps. Light and colour them for the
+   light in source.png (same sun side; warm at sunset), and keep shadows light enough to stand out from the backdrop.
 2. Look at source.png. $effects_rule
    Estimate \`--horizon\`: the fraction of image height (0.05-0.95) where sky meets ground/water.
    If you use \`water\`: write \`water-mask.png\` (same size as source.png, grayscale): white over the visible
@@ -55,8 +64,8 @@ Work only inside the capture output directory. Do not modify repository files.
    or tiny far-away trees).
    If you use \`fireflies\`: write \`firefly-mask.png\` the same way, white over grass, bushes and bank vegetation near the
    viewer (not sky, roofs, lanterns or water).
-   If you use \`clouds\`: write \`cloud-mask.png\` the same way, white over open sky and its clouds only, kept a little inside
-   the skyline: black over trees, mountains, roofs, poles, wires, birds and the sun or moon (they must not drift).
+   If you use \`clouds\`: write \`cloud-mask.png\` the same way, white over the open sky right down to the skyline, black over
+   everything else. It may be rough around leaves and grass tips: the renderer removes what is not sky-coloured.
 3. From inside the capture directory (so its \`work/\` folder lands there), run:
    \`python3 <worktree>/scripts/render_wallpaper.py source.png $name.mp4 --preview --effects <list> --horizon <h>\`
    (add \`--water-mask water-mask.png\` when using water), then look at \`work/water-mask-overlay.jpg\` (red = may ripple)
@@ -64,19 +73,23 @@ Work only inside the capture output directory. Do not modify repository files.
    (blue = rain may show) the same way: only window glass / outdoors may be blue. With \`--petal-mask petal-mask.png\`, check
    \`work/petal-mask-overlay.jpg\` (pink = petals start here): only blossom canopies may be pink. With \`--firefly-mask firefly-mask.png\`, check
    \`work/firefly-mask-overlay.jpg\` (lime = fireflies fly here): only grass/bushes may be lime. With \`--cloud-mask cloud-mask.png\`, check
-   \`work/cloud-mask-overlay.jpg\` (cyan = sky that drifts): only open sky may be cyan. Then run the same command without \`--preview\`.
+   \`work/cloud-mask-overlay.jpg\` (cyan = where clouds show): all open sky and nothing else may be cyan. Clouds also need
+   \`--cloud-far cloud-far.png --cloud-near cloud-near.png\`; if they look fake, cut off or badly lit in
+   \`work/contact-sheet.jpg\`, redraw that sheet once. Then run the same command without \`--preview\`.
+   With \`clouds\`, do NOT run it without \`--preview\` and skip step 4: the 3-minute video is rendered after the review.
 4. Run \`ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,r_frame_rate,nb_read_frames -of json $name.mp4\`
    and save its output as \`ffprobe.json\`.
 5. Write \`manifest.json\` with absolute paths:
    \`{"source": ..., "video": ..., "contact_sheet": ..., "loop_validation": ..., "ffprobe": ...}\`,
    plus \`"water_mask"\` and \`"water_mask_overlay"\` when water is used, and \`"rain_mask"\` and
    \`"rain_mask_overlay"\` when a rain mask is used, and \`"petal_mask"\` and \`"petal_mask_overlay"\` when petals are used,
-   and \`"firefly_mask"\` and \`"firefly_mask_overlay"\` when fireflies are used, and \`"cloud_mask"\` and
-   \`"cloud_mask_overlay"\` when clouds are used.
+   and \`"firefly_mask"\` and \`"firefly_mask_overlay"\` when fireflies are used, and \`"cloud_mask"\`,
+   \`"cloud_mask_overlay"\`, \`"cloud_far"\` and \`"cloud_near"\` when clouds are used (then leave out \`"video"\` and \`"ffprobe"\`).
 
 ## Acceptance criteria (reviewer)
 
-- \`video\` is 3840x2160, 30/1 fps, 600 frames, h264 (from ffprobe.json).
+- \`video\` is 3840x2160, 30/1 fps, 600 frames, h264 (from ffprobe.json). Only when loop-validation.json lists \`clouds\`: there is
+  no video or ffprobe.json yet, which is correct; \`"frames"\` in loop-validation.json is 5400 instead.
 - \`work/loop-validation.json\` has \`"period_exact": true\`.
 - The contact sheet matches the concept, has no text/watermark and no obvious artifacts.
 - The effects in loop-validation.json suit the image (e.g. no water ripples on buildings or ground, no stars over a daytime sky).
@@ -89,7 +102,8 @@ Work only inside the capture output directory. Do not modify repository files.
 - If fireflies are used: loop-validation.json has a \`firefly_mask\`, and in firefly-mask-overlay.jpg the lime area covers
   grass/bushes only.
 - If clouds are used: loop-validation.json has a \`cloud_mask\`, and in cloud-mask-overlay.jpg the cyan area covers
-  open sky only (no trees, mountains, roofs, wires, sun or moon).
+  open sky only (no trees, mountains, roofs, wires, sun or moon). source.png has no clouds of its own. In the contact sheet the
+  clouds look like real clouds, lit like the scene, with no blue rims, hard cut edges or see-through holes.
 EOF
 
 py="$workflow/.venv/bin/python"; [[ -x "$py" ]] || py=python3
@@ -105,9 +119,24 @@ fi
 grep -q '^Review Verdict: PASS' "$log" || {
   echo "Review did not PASS; nothing moved. Capture: $capture  Log: $log" >&2; exit 1; }
 
-video=$("$py" -c 'import json,sys;print(json.load(open(sys.argv[1]))["video"])' "$capture/manifest.json")
-[[ "$(cd "$(dirname "$video")" && pwd -P)" == "$(cd "$capture" && pwd -P)" && -f "$video" ]] || {
-  echo "manifest video '$video' is not a file inside $capture" >&2; exit 1; }
+checks="$capture/work/loop-validation.json"
+if "$py" -c 'import json,sys;sys.exit("clouds" not in json.load(open(sys.argv[1]))["effects"])' "$checks"; then
+  video="$capture/$name.mp4"
+  echo "Review passed; rendering the 3-minute loop (about 15 minutes)..."
+  # Repeats exactly the options the reviewed preview was made with.
+  (cd "$capture" && python3 - "$repo/scripts/render_wallpaper.py" "$video" "$checks" <<'PY'
+import json, subprocess, sys
+script, video, checks = sys.argv[1:]
+sys.exit(subprocess.run([sys.executable, script, 'source.png', video, *json.load(open(checks))['render_args']]).returncode)
+PY
+  ) || { echo "Render failed; nothing moved. Capture: $capture" >&2; exit 1; }
+  got=$(ffprobe -v error -count_packets -select_streams v -show_entries stream=codec_name,width,height,r_frame_rate,nb_read_packets -of csv=p=0 "$video")
+  [[ "$got" == "h264,3840,2160,30/1,5400" ]] || { echo "Unexpected video format '$got'; left at $video" >&2; exit 1; }
+else
+  video=$("$py" -c 'import json,sys;print(json.load(open(sys.argv[1]))["video"])' "$capture/manifest.json")
+  [[ "$(cd "$(dirname "$video")" && pwd -P)" == "$(cd "$capture" && pwd -P)" && -f "$video" ]] || {
+    echo "manifest video '$video' is not a file inside $capture" >&2; exit 1; }
+fi
 mkdir -p "$library"
 mv -n "$video" "$dest"
 [[ -f "$dest" ]] || { echo "move failed; video left at $video" >&2; exit 1; }
