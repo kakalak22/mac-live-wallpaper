@@ -48,12 +48,15 @@ Work only inside the capture output directory. Do not modify repository files.
    $clouds_rule
    With \`clouds\`, the clouds are separate images, so source.png must show a completely EMPTY sky: a smooth gradient with
    no clouds, haze streaks, birds or sun disk, even though the concept mentions clouds. Then generate two more images (only with \`clouds\`):
-   \`cloud-near.png\` (4-6 separate clouds of different shapes, most wider than tall) and \`cloud-far.png\` (3-4 separate wide,
-   low, distant cloud banks). Match the layout and realism of the two examples in \`<worktree>/scripts/cloud-refs/\`, but draw new
-   shapes. Both images: 16:9, a perfectly flat uniform blue #1464DC backdrop with no gradient, wide blue gaps between clouds, nothing
-   touching the borders. Clouds must look like real photographed cumulus, not cartoon puffs: irregular asymmetric masses,
-   flatter shaded bases, crisp lit crowns mixed with torn feathery edges and thin wisps. Light and colour them for the
-   light in source.png (same sun side; warm at sunset), and keep shadows light enough to stand out from the backdrop.
+   \`cloud-a.png\` and \`cloud-b.png\`, two different cloudscapes in the same light and scale. Match the structure and painting style of
+   the examples in \`<worktree>/scripts/cloud-refs/\` (day.jpg, sunset.jpg), but draw new arrangements:
+   - ONE connected sky, never separate evenly spaced puffs: one or two dominant masses merging with their neighbours, ragged holes where
+     the sky shows, thin brushed bridges and shreds between them, small flat rows toward the bottom (perspective to the horizon).
+   - It spans nearly the full width and height, thins out to shreds at the left and right ends, and touches no border.
+   - Same hand as source.png: painted anime film background, 3-4 clear tones, crisp billowing lit edges, broad soft shadows,
+     wispy tails. Not a photograph, no cotton balls, no outlines.
+   - Lit like source.png (same sun side; at sunset cream and peach with rose shadows, no blue in them). Shadows stay light.
+   - 16:9 on a perfectly flat uniform blue #1464DC backdrop, also inside the holes; no gradient, horizon, sun or text.
 2. Look at source.png. $effects_rule
    Estimate \`--horizon\`: the fraction of image height (0.05-0.95) where sky meets ground/water.
    If you use \`water\`: write \`water-mask.png\` (same size as source.png, grayscale): white over the visible
@@ -77,8 +80,8 @@ Work only inside the capture output directory. Do not modify repository files.
    \`work/petal-mask-overlay.jpg\` (pink = petals start here): only blossom canopies may be pink. With \`--firefly-mask firefly-mask.png\`, check
    \`work/firefly-mask-overlay.jpg\` (lime = fireflies fly here): only grass/bushes may be lime. With \`--cloud-mask cloud-mask.png\`, check
    \`work/cloud-mask-overlay.jpg\` (cyan = where clouds show): all open sky and nothing else may be cyan. Clouds also need
-   \`--cloud-far cloud-far.png --cloud-near cloud-near.png\`; if they look fake, cut off or badly lit in
-   \`work/contact-sheet.jpg\`, redraw that sheet once. Then run the same command without \`--preview\`.
+   \`--cloud-a cloud-a.png --cloud-b cloud-b.png\`; if they look like scattered puffs, cut off or badly lit in
+   \`work/contact-sheet.jpg\`, redraw that image once. Then run the same command without \`--preview\`.
    With \`clouds\`, do NOT run it without \`--preview\` and skip step 4: the 3-minute video is rendered after the review.
 4. Run \`ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,r_frame_rate,nb_read_frames -of json $name.mp4\`
    and save its output as \`ffprobe.json\`.
@@ -87,7 +90,7 @@ Work only inside the capture output directory. Do not modify repository files.
    plus \`"water_mask"\` and \`"water_mask_overlay"\` when water is used, and \`"rain_mask"\` and
    \`"rain_mask_overlay"\` when a rain mask is used, and \`"petal_mask"\` and \`"petal_mask_overlay"\` when petals are used,
    and \`"firefly_mask"\` and \`"firefly_mask_overlay"\` when fireflies are used, and \`"cloud_mask"\`,
-   \`"cloud_mask_overlay"\`, \`"cloud_far"\` and \`"cloud_near"\` when clouds are used (then leave out \`"video"\` and \`"ffprobe"\`).
+   \`"cloud_mask_overlay"\`, \`"cloud_a"\` and \`"cloud_b"\` when clouds are used (then leave out \`"video"\` and \`"ffprobe"\`).
 
 ## Acceptance criteria (reviewer)
 
@@ -106,7 +109,7 @@ Work only inside the capture output directory. Do not modify repository files.
   grass/bushes only.
 - If clouds are used: loop-validation.json has a \`cloud_mask\`, and in cloud-mask-overlay.jpg the cyan area covers
   open sky only (no trees, mountains, roofs, wires, sun or moon). source.png has no clouds of its own. In the contact sheet the
-  clouds look like real clouds, lit like the scene, with no blue rims, hard cut edges or see-through holes.
+  clouds form one connected sky painted in the scene's own style and light, with no blue rims or cut-off edges.
 EOF
 
 py="$workflow/.venv/bin/python"; [[ -x "$py" ]] || py=python3

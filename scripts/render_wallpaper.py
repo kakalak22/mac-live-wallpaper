@@ -5,8 +5,7 @@ Water ripples everything below --horizon unless --water-mask (white = water) lim
 Rain falls over the whole frame unless --rain-mask (white = outdoors, e.g. window glass) limits where it shows.
 Petals fall from the blossom canopies marked by --petal-mask (white), in the blossoms' own colour.
 Fireflies wander and blink over the grass/bushes marked by --firefly-mask (white).
-Clouds: the source has an empty sky; clouds painted on flat blue sheets (--cloud-far, --cloud-near) drift behind
-everything outside the rough sky area in --cloud-mask (white). Slow drift needs a longer loop: CLOUD_N frames.
+Clouds: the source has an empty sky; two cloudscapes painted on flat blue (--cloud-a, --cloud-b) join into one endless sky that drifts behind everything outside the rough sky area in --cloud-mask (white). Slow drift needs a longer loop: CLOUD_N frames.
 Every moving part repeats with a period that divides the loop, so its last frame leads into frame 0 (checked by --preview).
 """
 import argparse, json, math, multiprocessing, os, subprocess, time
@@ -16,7 +15,7 @@ import numpy as np
 from PIL import Image, ImageOps, ImageDraw, ImageChops, ImageFilter
 
 W, H, FPS, N = 3840, 2160, 30, 600
-CLOUD_N = 5400  # multiple of N; clouds move whole pixels per frame, so a strip v*CLOUD_N px wide loops exactly
+CLOUD_N = 5400  # multiple of N; clouds move 1 px per frame, so a strip CLOUD_N px wide loops exactly
 FW, FH = 960, 540
 EFFECTS = {'rain', 'snow', 'water', 'stars', 'petals', 'fireflies', 'clouds'}
 
@@ -170,8 +169,8 @@ def draw_fireflies(img, index, flies):
         d.ellipse(box,fill=(int(200*g),int(255*g),int(110*g)))
     return ImageChops.screen(img.convert('RGB'),layer)
 
-def cut_clouds(sheet):
-    """Cuts each separate cloud out of a flat blue sheet, as premultiplied RGBA arrays in reading order."""
+def key_clouds(sheet):
+    """Lifts painted clouds off their flat blue backdrop: premultiplied RGBA, trimmed to the clouds."""
     a=np.asarray(sheet.convert('RGB'),np.float32); h,w=a.shape[:2]
     bg=np.median(np.concatenate([a[:8].reshape(-1,3),a[-8:].reshape(-1,3)]),0)
     if bg[2]-bg[0]<120: raise ValueError('cloud sheet needs a flat, strongly blue backdrop')
@@ -184,20 +183,11 @@ def cut_clouds(sheet):
     al=np.maximum(np.clip((cover-.07)/.9,0,1),grey*np.clip((soft-.55)/.4,0,1))[...,None]   # solid inside, feathery only at the rim
     pure=np.clip((a-mix[...,None]*bg)/np.maximum(cover,.05)[...,None],0,255)
     rgba=np.dstack([pure*al,al*255]).round().astype(np.uint8)
-    # Label on a small, widened mask so loose wisps stay with their cloud.
-    q=4; small=Image.fromarray(np.uint8((rgba[...,3]>12)*255)).resize((w//q,h//q),Image.Resampling.BOX).point(lambda v:255*(v>60)).filter(ImageFilter.MaxFilter(5))
-    sprites=[]
-    while True:
-        ys,xs=np.nonzero(np.asarray(small)==255)
-        if not len(ys): break
-        ImageDraw.floodfill(small,(int(xs[0]),int(ys[0])),128)
-        one=np.asarray(small)==128; small=small.point(lambda v:0 if v==128 else v)
-        if one.sum()<.002*one.size: continue
-        cut=rgba*np.asarray(Image.fromarray(one).resize((w,h),Image.Resampling.NEAREST))[...,None]
-        ys,xs=np.nonzero(cut[...,3]>4)
-        sprites.append(cut[ys.min():ys.max()+1,xs.min():xs.max()+1])
-    if not sprites: raise ValueError('cloud sheet has no clouds')
-    return sprites
+    # Trim on a softened copy, so stray specks do not count.
+    solid=np.asarray(Image.fromarray(rgba[...,3]).filter(ImageFilter.BoxBlur(1)))>40
+    if not solid.any(): raise ValueError('cloud sheet has no clouds')
+    ys,xs=np.nonzero(solid)
+    return rgba[ys.min():ys.max()+1,xs.min():xs.max()+1]
 
 def sky_matte(source, mask, size=(W,H)):
     """0..1 weight of open sky: white in the rough `mask` and coloured like the sky around it, so leaves and poles stay in front."""
@@ -218,51 +208,37 @@ def sky_matte(source, mask, size=(W,H)):
         matte=rough*(1-np.clip((far-18)/30,0,1))
     return matte
 
-def cloud_layers(source, mask, far, near, horizon, size=(W,H)):
-    """Two endless strips of clouds: distant and middle ones low over the horizon, nearer ones higher up and twice as fast."""
+def cloud_layers(source, mask, first, second, horizon, size=(W,H)):
+    """One endless strip of sky: the two cloudscapes in turn, their thin ends overlapping, bottoms just above the horizon."""
     w,h=size; matte=sky_matte(source,mask,size); hy=int(horizon*h)
     rows=int(np.nonzero(matte.max(1)>.02)[0].max())+1
-    a=np.asarray(ImageOps.fit(source.convert('RGB'),size),np.float32)
-    low=matte[max(0,hy-h//8):hy]>.9; haze=a[max(0,hy-h//8):hy][low].mean(0) if low.any() else np.array([255,255,255],np.float32)
-    strips={}
-    # base = where a cloud's flat bottom sits, as a fraction of the sky's height; scale 1 = as wide as it is on its sheet.
-    for sheet,v,gap,bases,scale,tint in ((far,1,.0,(.93,.84,.97,.78),.65,.22),(near,1,.04,(.72,.6,.8,.66),.62,.12),(near,2,-.05,(.46,.3,.6,.38,.52,.27,.56),1.2,0)):
-        T=v*CLOUD_N; c=strips.setdefault(v,np.zeros((rows,T,4),np.float32)); sprites=cut_clouds(sheet); placed=[]; used=0
-        while True:   # line clouds up with a gap (or, below 0, an overlap) after each until the strip is full
-            k=len(placed); s=sprites[k%len(sprites)]
-            if k//len(sprites)%2: s=s[:,::-1]                          # a repeat is mirrored
-            base=bases[k%len(bases)]*hy; z=scale*w/sheet.width*(.9+.2*(k*.618%1)); z=min(z,.95*base/s.shape[0])   # never cut off at the top
-            tw,th=max(1,round(s.shape[1]*z)),max(1,round(s.shape[0]*z))
-            used+=tw+gap*w
-            if placed and used>T: break
-            placed.append((s,base,tw,th))
-        uneven=np.array([1+.6*math.sin(k*2.4) for k in range(len(placed))]); gaps=(T-sum(p[2] for p in placed))*uneven/uneven.sum(); left=0
-        for (s,base,tw,th),space in zip(placed,gaps):
-            i=np.dstack([np.asarray(Image.fromarray(np.ascontiguousarray(s[...,b])).resize((tw,th),Image.Resampling.BICUBIC),np.float32) for b in range(4)])
-            i[...,:3]=np.minimum(i[...,:3],i[...,3:]); i[...,:3]=i[...,:3]*(1-tint)+i[...,3:]/255*haze*tint
-            y=round(base)-th; i=i[:max(0,rows-y)]
-            xs=(np.arange(tw)+round(left))%T; left+=tw+space; d=c[y:y+len(i)]
-            d[:,xs]=i+d[:,xs]*(1-i[...,3:]/255)
-    return [(v,c.round().astype(np.uint8)) for v,c in strips.items()],np.uint16(matte[:rows,:,None]*256)
+    plates=[key_clouds(first),key_clouds(second)]
+    count=2*max(1,round(CLOUD_N/(1.4*w))); step=CLOUD_N/count; tw=round(step*1.13)   # 2 at 4K: more would repeat within one screen
+    c=np.zeros((rows,CLOUD_N,4),np.float32)
+    for k in range(count):
+        s=plates[k%2]; th=max(1,min(round(s.shape[0]*tw/s.shape[1]),round(hy*1.08)))   # a low sky flattens the clouds a little
+        i=np.dstack([np.asarray(Image.fromarray(np.ascontiguousarray(s[...,b])).resize((tw,th),Image.Resampling.BICUBIC),np.float32) for b in range(4)])
+        i[...,:3]=np.minimum(i[...,:3],i[...,3:])
+        y=round(hy*.985)-th; i=i[max(0,-y):]; y=max(0,y); i=i[:max(0,rows-y)]
+        xs=(np.arange(tw)+round(k*step))%CLOUD_N; d=c[y:y+len(i)]
+        d[:,xs]=i+d[:,xs]*(1-i[...,3:]/255)
+    return c.round().astype(np.uint8),np.uint16(matte[:rows,:,None]*256)
 
 def draw_clouds(img, index, layers):
-    """Slides both strips a whole number of pixels to the right and lays them over the sky."""
-    strips,m=layers; out=np.array(img.convert('RGB')); w=out.shape[1]; rows=len(m); o=out[:rows].astype(np.uint16)
-    for v,strip in strips:
-        T=strip.shape[1]; x=-v*index%T
-        c=strip[:,x:x+w] if x+w<=T else np.concatenate([strip[:,x:],strip[:,:x+w-T]],1)
-        c=(c*m+128)>>8
-        o=(o*(255-c[...,3:])+127)//255+c[...,:3]
-    out[:rows]=np.minimum(o,255)
+    """Slides the strip one pixel per frame to the right and lays it over the sky."""
+    strip,m=layers; out=np.array(img.convert('RGB')); w=out.shape[1]; rows=len(m); T=strip.shape[1]; x=-index%T
+    c=strip[:,x:x+w] if x+w<=T else np.concatenate([strip[:,x:],strip[:,:x+w-T]],1)
+    c=(c*m+128)>>8
+    out[:rows]=np.minimum((out[:rows].astype(np.uint16)*(255-c[...,3:])+127)//255+c[...,:3],255)
     return Image.fromarray(out)
 
-def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_mask=None, firefly_mask=None, cloud_mask=None, cloud_far=None, cloud_near=None):
+def renderer(source, effects, horizon, water_mask=None, rain_mask=None, petal_mask=None, firefly_mask=None, cloud_mask=None, cloud_a=None, cloud_b=None):
     base,neon,fogmask,modes,drops,flakes,stars,meteor,water=prepare(source, horizon, water_mask)
     # Feathered like the water mask so rain fades out at window frames instead of cutting off.
     rainmask=ImageOps.fit(Image.open(rain_mask).convert('L'),(W,H),method=Image.Resampling.LANCZOS).filter(ImageFilter.GaussianBlur(4)) if rain_mask else None
     petals=petal_field(Image.open(source),Image.open(petal_mask),(W,H)) if 'petals' in effects else None
     flies=firefly_field(Image.open(firefly_mask),(W,H)) if 'fireflies' in effects else None
-    sky=cloud_layers(Image.open(source),Image.open(cloud_mask),Image.open(cloud_far),Image.open(cloud_near),horizon) if 'clouds' in effects else None
+    sky=cloud_layers(Image.open(source),Image.open(cloud_mask),Image.open(cloud_a),Image.open(cloud_b),horizon) if 'clouds' in effects else None
     def frame(index):
         step=index; index=index%N
         theta=2*math.pi*index/N
@@ -334,8 +310,8 @@ def main():
     ap.add_argument('--petal-mask',help='PNG same framing as source; white = blossom canopy where petals start')
     ap.add_argument('--firefly-mask',help='PNG same framing as source; white = grass/bushes where fireflies fly')
     ap.add_argument('--cloud-mask',help='PNG same framing as source; white = sky (rough is fine around leaves), black = everything else')
-    ap.add_argument('--cloud-far',help='distant clouds painted on a flat blue sheet')
-    ap.add_argument('--cloud-near',help='nearer clouds painted on a flat blue sheet')
+    ap.add_argument('--cloud-a',help='connected cloudscape painted on flat blue #1464DC')
+    ap.add_argument('--cloud-b',help='a second, different cloudscape in the same light')
     args=ap.parse_args()
     effects=set(filter(None,args.effects.split(',')))
     if not effects<=EFFECTS: ap.error(f'unknown effects: {sorted(effects-EFFECTS)}')
@@ -350,9 +326,9 @@ def main():
     if 'fireflies' in effects and not args.firefly_mask: ap.error('fireflies needs --firefly-mask')
     if args.firefly_mask and 'fireflies' not in effects: ap.error('--firefly-mask needs the fireflies effect')
     if args.firefly_mask and not Path(args.firefly_mask).is_file(): ap.error(f'no such file: {args.firefly_mask}')
-    clouds=[args.cloud_mask,args.cloud_far,args.cloud_near]
-    if 'clouds' in effects and not all(clouds): ap.error('clouds needs --cloud-mask, --cloud-far and --cloud-near')
-    if any(clouds) and 'clouds' not in effects: ap.error('--cloud-mask, --cloud-far and --cloud-near need the clouds effect')
+    clouds=[args.cloud_mask,args.cloud_a,args.cloud_b]
+    if 'clouds' in effects and not all(clouds): ap.error('clouds needs --cloud-mask, --cloud-a and --cloud-b')
+    if any(clouds) and 'clouds' not in effects: ap.error('--cloud-mask, --cloud-a and --cloud-b need the clouds effect')
     for p in filter(None,clouds):
         if not Path(p).is_file(): ap.error(f'no such file: {p}')
     setup=(args.source,effects,args.horizon,args.water_mask,args.rain_mask,args.petal_mask,args.firefly_mask,*clouds)

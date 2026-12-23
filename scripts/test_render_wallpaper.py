@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 sys.path.insert(0, str(Path(__file__).parent))
-from render_wallpaper import water_field, apply_water, mask_layer, petal_field, draw_petals, firefly_field, draw_fireflies, cut_clouds, sky_matte, cloud_layers, draw_clouds, render_args, N, CLOUD_N
+from render_wallpaper import water_field, apply_water, mask_layer, petal_field, draw_petals, firefly_field, draw_fireflies, key_clouds, sky_matte, cloud_layers, draw_clouds, render_args, N, CLOUD_N
 
 w, h, horizon = 320, 180, .5
 img = np.zeros((h, w, 3), np.uint8)
@@ -85,22 +85,23 @@ def sheet(boxes, col=(245, 245, 250)):
     s = Image.new('RGB', (640, 360), BLUE)
     for box in boxes: ImageDraw.Draw(s).ellipse(box, fill=col)
     return s
-near_sheet, far_sheet = sheet([(40, 60, 240, 150), (330, 60, 600, 170), (150, 220, 380, 320)]), sheet([(30, 200, 300, 260), (340, 190, 620, 270)])
-sprites = cut_clouds(near_sheet)
-assert len(sprites) == 3, f'one sprite per separate cloud: {len(sprites)}'
-mid = sprites[0][sprites[0].shape[0] // 2, sprites[0].shape[1] // 2]
+plate_a, plate_b = sheet([(20, 60, 340, 200), (300, 120, 620, 330)]), sheet([(20, 180, 380, 330), (330, 40, 610, 210)])
+keyed = key_clouds(plate_a)
+assert abs(keyed.shape[1] - 600) < 8 and abs(keyed.shape[0] - 270) < 8, f'trimmed to the clouds: {keyed.shape}'
+mid = keyed[70, 160]
 assert mid[3] == 255 and mid[:3].min() > 235, f'cloud body is opaque and keeps its colour: {mid}'
-assert (sprites[0][..., :3] <= sprites[0][..., 3:]).all(), 'premultiplied, so no blue rim'
-shade = cut_clouds(sheet([(100, 60, 500, 300)], (150, 170, 205)))[0]
+assert (keyed[..., :3] <= keyed[..., 3:]).all(), 'premultiplied, so no blue rim'
+shade = key_clouds(sheet([(100, 60, 500, 300)], (150, 170, 205)))
 assert shade[shade.shape[0] // 2, shade.shape[1] // 2, 3] > 250, 'grey-blue shade inside a cloud is not see-through'
 for gold in ((250, 215, 180), (205, 150, 130)):   # soft-edged sunset clouds, bright and shaded
-    puff = cut_clouds(sheet([(100, 80, 500, 280)], gold).filter(ImageFilter.GaussianBlur(5)))[0].astype(float)
+    puff = key_clouds(sheet([(100, 80, 500, 280)], gold).filter(ImageFilter.GaussianBlur(5))).astype(float)
     rim = (puff[..., 3] > 25) & (puff[..., 3] < 230); own = puff[rim][:, :3] / puff[rim][:, 3:] * 255
     assert rim.sum() > 500 and (np.abs(own - gold) < 14).all(), f'the rim keeps the cloud colour, no blue fringe: {np.abs(own - gold).max()}'
-glow = np.asarray(near_sheet).astype(int); glow[60:-60, 60:-60] += 15
-assert len(cut_clouds(Image.fromarray(np.uint8(glow.clip(0, 255))))) == 3, 'a slightly uneven backdrop is not a veil of cloud'
-try: cut_clouds(Image.new('RGB', (640, 360), BLUE)); assert False, 'a sheet without clouds must raise'
-except ValueError: pass
+glow = np.asarray(plate_a).astype(int); glow[60:-60, 60:-60] += 15
+assert key_clouds(Image.fromarray(np.uint8(glow.clip(0, 255))))[-20, 60, 3] == 0, 'a slightly uneven backdrop is not a veil of cloud'
+for empty in (BLUE, (90, 90, 90)):
+    try: key_clouds(Image.new('RGB', (640, 360), empty)); assert False, 'a sheet without clouds or without the blue backdrop must raise'
+    except ValueError: pass
 
 scene = Image.new('RGB', (w, h), (90, 140, 200)); scene.paste((60, 120, 40), (0, h // 2, w, h)); scene.paste((40, 30, 30), (200, 30, 206, h // 2))
 cmask = Image.new('L', (w, h)); cmask.paste(255, (0, 0, w, h // 2))   # rough: the pole is inside the white area
@@ -110,14 +111,13 @@ bushy = scene.copy(); bushy.paste((20, 90, 60), (120, 40, 160, 80))   # foliage 
 assert sky_matte(bushy, cmask, (w, h))[45:75, 125:155].max() < .05, 'a clump of leaves is not sky, even deep inside it'
 warm = Image.fromarray(np.repeat(np.linspace((120, 90, 160), (255, 170, 90), h // 2).round().astype(np.uint8)[:, None], w, 1))
 assert sky_matte(warm.resize((w, h)), Image.new('L', (w, h), 255), (w, h))[5:-5].min() > .8, 'a sunset gradient is still sky'
-layers = cloud_layers(scene, cmask, far_sheet, near_sheet, .5, (w, h))
+layers = cloud_layers(scene, cmask, plate_a, plate_b, .5, (w, h))
 sc = np.asarray(scene); at = lambda i: np.asarray(draw_clouds(scene, i, layers))
 assert CLOUD_N % N == 0, 'the other effects still loop inside the longer cloud loop'
 assert np.array_equal(at(0), at(CLOUD_N)) and not np.array_equal(at(0), at(N)), 'clouds loop exactly, once per CLOUD_N'
-wide = cloud_layers(scene, cmask, sheet([(20, 60, 420, 140), (200, 200, 620, 290)]), near_sheet, .5, (w, h))
-for v, strip in wide[0]:
-    cover = (strip[..., 3] > 128).mean()
-    assert .15 < cover < .75, f'plenty of cloud, but blue sky still shows through: {cover:.2f}'
+alpha = layers[0][..., 3]
+assert alpha.shape[1] == CLOUD_N and .3 < (alpha > 128).mean() < .9, 'a full sky of cloud with blue showing through'
+assert (alpha.max(0) > 128).mean() > .97, 'plates overlap: no empty column between them, also where the strip wraps'
 seen = False
 for i in range(0, CLOUD_N, 180):
     f = at(i); seen |= not np.array_equal(f[:80], sc[:80])
@@ -138,11 +138,11 @@ assert r.returncode == 2 and 'petals needs --petal-mask' in r.stderr, r.stderr
 r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'fireflies'], capture_output=True, text=True)
 assert r.returncode == 2 and 'fireflies needs --firefly-mask' in r.stderr, r.stderr
 r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'clouds'], capture_output=True, text=True)
-assert r.returncode == 2 and 'clouds needs --cloud-mask, --cloud-far and --cloud-near' in r.stderr, r.stderr
+assert r.returncode == 2 and 'clouds needs --cloud-mask, --cloud-a and --cloud-b' in r.stderr, r.stderr
 import tempfile
 with tempfile.TemporaryDirectory() as d:   # a worker that cannot start must end the render, not hang it
-    for name, im in dict(scene=scene, mask=cmask, near=near_sheet, far=Image.new('RGB', (640, 360), (90, 90, 90))).items(): im.save(f'{d}/{name}.png')
-    r = subprocess.run([sys.executable, script, 'scene.png', 'o.mp4', '--effects', 'clouds', '--cloud-mask', 'mask.png', '--cloud-far', 'far.png', '--cloud-near', 'near.png'],
+    for name, im in dict(scene=scene, mask=cmask, b=plate_b, a=Image.new('RGB', (640, 360), (90, 90, 90))).items(): im.save(f'{d}/{name}.png')
+    r = subprocess.run([sys.executable, script, 'scene.png', 'o.mp4', '--effects', 'clouds', '--cloud-mask', 'mask.png', '--cloud-a', 'a.png', '--cloud-b', 'b.png'],
                        cwd=d, capture_output=True, text=True, timeout=60)
     assert r.returncode != 0 and 'blue backdrop' in r.stderr, r.stderr[-500:]
 print('OK')
