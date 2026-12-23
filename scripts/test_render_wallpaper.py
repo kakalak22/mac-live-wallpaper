@@ -93,6 +93,8 @@ assert mid[3] == 255 and mid[:3].min() > 235, f'cloud body is opaque and keeps i
 assert (sprites[0][..., :3] <= sprites[0][..., 3:]).all(), 'premultiplied, so no blue rim'
 shade = cut_clouds(sheet([(100, 60, 500, 300)], (150, 170, 205)))[0]
 assert shade[shade.shape[0] // 2, shade.shape[1] // 2, 3] > 250, 'grey-blue shade inside a cloud is not see-through'
+glow = np.asarray(near_sheet).astype(int); glow[60:-60, 60:-60] += 15
+assert len(cut_clouds(Image.fromarray(np.uint8(glow.clip(0, 255))))) == 3, 'a slightly uneven backdrop is not a veil of cloud'
 try: cut_clouds(Image.new('RGB', (640, 360), BLUE)); assert False, 'a sheet without clouds must raise'
 except ValueError: pass
 
@@ -108,6 +110,9 @@ layers = cloud_layers(scene, cmask, far_sheet, near_sheet, .5, (w, h))
 sc = np.asarray(scene); at = lambda i: np.asarray(draw_clouds(scene, i, layers))
 assert CLOUD_N % N == 0, 'the other effects still loop inside the longer cloud loop'
 assert np.array_equal(at(0), at(CLOUD_N)) and not np.array_equal(at(0), at(N)), 'clouds loop exactly, once per CLOUD_N'
+wide = cloud_layers(scene, cmask, sheet([(20, 60, 420, 140), (200, 200, 620, 290)]), near_sheet, .5, (w, h))
+far_strip = wide[0][0][1]
+assert .1 < (far_strip[..., 3].max(0) == 0).mean() < .6, 'wide distant banks keep blue gaps between them'
 seen = False
 for i in range(0, CLOUD_N, 180):
     f = at(i); seen |= not np.array_equal(f[:80], sc[:80])
@@ -129,4 +134,10 @@ r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'fire
 assert r.returncode == 2 and 'fireflies needs --firefly-mask' in r.stderr, r.stderr
 r = subprocess.run([sys.executable, script, 'x.png', 'y.mp4', '--effects', 'clouds'], capture_output=True, text=True)
 assert r.returncode == 2 and 'clouds needs --cloud-mask, --cloud-far and --cloud-near' in r.stderr, r.stderr
+import tempfile
+with tempfile.TemporaryDirectory() as d:   # a worker that cannot start must end the render, not hang it
+    for name, im in dict(scene=scene, mask=cmask, near=near_sheet, far=Image.new('RGB', (640, 360), (90, 90, 90))).items(): im.save(f'{d}/{name}.png')
+    r = subprocess.run([sys.executable, script, 'scene.png', 'o.mp4', '--effects', 'clouds', '--cloud-mask', 'mask.png', '--cloud-far', 'far.png', '--cloud-near', 'near.png'],
+                       cwd=d, capture_output=True, text=True, timeout=60)
+    assert r.returncode != 0 and 'blue backdrop' in r.stderr, r.stderr[-500:]
 print('OK')

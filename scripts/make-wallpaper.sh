@@ -15,8 +15,10 @@ effects=${EFFECTS:-}
   echo "EFFECTS must be a comma list of: rain, snow, water, stars, petals, fireflies, clouds" >&2; exit 2; }
 if [[ -n "$effects" ]]; then
   effects_rule="Use exactly \`--effects $effects\`."
+  clouds_rule="This task uses \`--effects $effects\`."
 else
   effects_rule="Choose \`--effects\` (comma list) from what is actually in source.png: rain (wet/rainy scene), snow (winter), water (a visible water surface; also set horizon), stars (dark night sky only), petals (blossoming trees such as cherry/peach/plum are clearly visible; needs petal-mask.png), fireflies (night or dusk scene with visible grass, bushes or stream banks; never daylight; needs firefly-mask.png), clouds (a daytime or sunset scene with a large open sky; not with stars; follow the cloud steps below). Prefer 1-2 effects."
+  clouds_rule="Before drawing, decide from the concept whether to use the \`clouds\` effect (daytime or sunset, large open sky). If not, do not pick it in step 2."
 fi
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -43,8 +45,9 @@ Work only inside the capture output directory. Do not modify repository files.
 1. Use the built-in image generation tool (image_gen) to create ONE cinematic 16:9
    landscape desktop wallpaper matching the concept. Locked camera, no text, no logos,
    no watermark. Copy the generated PNG to \`<capture dir>/source.png\`.
-   If you use \`clouds\`, the clouds are separate images, so source.png must show a completely EMPTY sky: a smooth gradient with
-   no clouds, haze streaks, birds or sun disk, even though the concept mentions clouds. Then generate two more images:
+   $clouds_rule
+   With \`clouds\`, the clouds are separate images, so source.png must show a completely EMPTY sky: a smooth gradient with
+   no clouds, haze streaks, birds or sun disk, even though the concept mentions clouds. Then generate two more images (only with \`clouds\`):
    \`cloud-near.png\` (4-6 separate clouds of different shapes, most wider than tall) and \`cloud-far.png\` (3-4 separate wide,
    low, distant cloud banks). Match the layout and realism of the two examples in \`<worktree>/scripts/cloud-refs/\`, but draw new
    shapes. Both images: 16:9, a perfectly flat uniform blue #1464DC backdrop with no gradient, wide blue gaps between clouds, nothing

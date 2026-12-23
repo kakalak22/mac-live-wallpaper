@@ -10,6 +10,7 @@ everything outside the rough sky area in --cloud-mask (white). Slow drift needs 
 Every moving part repeats with a period that divides the loop, so its last frame leads into frame 0 (checked by --preview).
 """
 import argparse, json, math, multiprocessing, os, subprocess, time
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps, ImageDraw, ImageChops, ImageFilter
@@ -174,7 +175,7 @@ def cut_clouds(sheet):
     a=np.asarray(sheet.convert('RGB'),np.float32); h,w=a.shape[:2]
     bg=np.median(np.concatenate([a[:8].reshape(-1,3),a[-8:].reshape(-1,3)]),0)
     if bg[2]-bg[0]<120: raise ValueError('cloud sheet needs a flat, strongly blue backdrop')
-    al=np.clip((a[...,0]-bg[0]-5)/(145-bg[0]),0,1)                     # clouds have red, the backdrop has almost none
+    al=np.clip((a[...,0]-bg[0]-16)/(130-bg[0]),0,1)                     # clouds have red, the backdrop has almost none
     grey=1-np.clip((a[...,2]-a[...,0]-85)/(bg[2]-bg[0]-85),0,1)        # shaded parts are far less blue than the backdrop
     soft=np.asarray(Image.fromarray(np.uint8(grey*255)).filter(ImageFilter.GaussianBlur(w/84)),np.float32)/255
     al=np.maximum(al,grey*np.clip((soft-.55)/.4,0,1))[...,None]        # solid inside, feathery only at the rim
@@ -221,18 +222,22 @@ def cloud_layers(source, mask, far, near, horizon, size=(W,H)):
     low=matte[max(0,hy-h//8):hy]>.9; haze=a[max(0,hy-h//8):hy][low].mean(0) if low.any() else np.array([255,255,255],np.float32)
     strips=[]
     # base = where a cloud's flat bottom sits, as a fraction of the sky's height; scale 1 = as wide as it is on its sheet.
-    for sheet,v,gap,bases,scale,tint in ((far,1,.25,(.93,.84,.97,.78),.75,.22),(near,2,.3,(.42,.24,.6,.33,.5,.2,.55),.95,0)):
-        T=v*CLOUD_N; c=np.zeros((rows,T,4),np.float32); sprites=cut_clouds(sheet); slots=round(T/(gap*w))
-        sheet_w=sheet.width
-        for k in range(slots):
-            s=sprites[k%len(sprites)]
+    for sheet,v,gap,bases,scale,tint in ((far,1,.06,(.93,.84,.97,.78),.6,.22),(near,2,.1,(.42,.24,.6,.33,.5,.2,.55),.95,0)):
+        T=v*CLOUD_N; c=np.zeros((rows,T,4),np.float32); sprites=cut_clouds(sheet); placed=[]; used=0
+        while True:   # line clouds up with a gap after each until the strip is full
+            k=len(placed); s=sprites[k%len(sprites)]
             if k//len(sprites)%2: s=s[:,::-1]                          # a repeat is mirrored
-            base=bases[k%len(bases)]*hy; z=scale*w/sheet_w*(.9+.2*(k*.618%1)); z=min(z,.95*base/s.shape[0])   # never cut off at the top
+            base=bases[k%len(bases)]*hy; z=scale*w/sheet.width*(.9+.2*(k*.618%1)); z=min(z,.95*base/s.shape[0])   # never cut off at the top
             tw,th=max(1,round(s.shape[1]*z)),max(1,round(s.shape[0]*z))
+            used+=tw+gap*w
+            if placed and used>T: break
+            placed.append((s,base,tw,th))
+        uneven=np.array([1+.6*math.sin(k*2.4) for k in range(len(placed))]); gaps=max(0,T-sum(p[2] for p in placed))*uneven/uneven.sum(); left=0
+        for (s,base,tw,th),space in zip(placed,gaps):
             i=np.dstack([np.asarray(Image.fromarray(np.ascontiguousarray(s[...,b])).resize((tw,th),Image.Resampling.BICUBIC),np.float32) for b in range(4)])
             i[...,:3]=np.minimum(i[...,:3],i[...,3:]); i[...,:3]=i[...,:3]*(1-tint)+i[...,3:]/255*haze*tint
             y=round(base)-th; i=i[:max(0,rows-y)]
-            xs=(np.arange(tw)+round((k+.25*math.sin(k*2.4))*T/slots))%T; d=c[y:y+len(i)]
+            xs=(np.arange(tw)+round(left))%T; left+=tw+space; d=c[y:y+len(i)]
             d[:,xs]=i+d[:,xs]*(1-i[...,3:]/255)
         strips.append((v,c.round().astype(np.uint8)))
     return strips,np.uint16(matte[:rows,:,None]*256)
@@ -399,10 +404,11 @@ def main():
             for i in range(N): write(i,frame(i).tobytes())
         else:   # nine times the frames: share them out, a batch at a time so finished frames never pile up in memory
             jobs=max(1,min(6,(os.cpu_count() or 2)-2))
-            with multiprocessing.get_context('spawn').Pool(jobs,start_worker,setup) as pool:
+            # An executor, not Pool: it raises when a worker dies, where Pool would wait forever.
+            with ProcessPoolExecutor(jobs,multiprocessing.get_context('spawn'),start_worker,setup) as pool:
                 for first in range(0,length,jobs*4):
                     batch=range(first,min(length,first+jobs*4))
-                    for i,data in zip(batch,pool.imap(worker_bytes,batch)): write(i,data)
+                    for i,data in zip(batch,pool.map(worker_bytes,batch)): write(i,data)
         process.stdin.close()
         if process.wait():raise RuntimeError('Encoding failed')
     except BaseException:
