@@ -2,7 +2,7 @@
 import math, sys
 from pathlib import Path
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 sys.path.insert(0, str(Path(__file__).parent))
 from render_wallpaper import water_field, apply_water, mask_layer, petal_field, draw_petals, firefly_field, draw_fireflies, cut_clouds, sky_matte, cloud_layers, draw_clouds, render_args, N, CLOUD_N
 
@@ -93,6 +93,10 @@ assert mid[3] == 255 and mid[:3].min() > 235, f'cloud body is opaque and keeps i
 assert (sprites[0][..., :3] <= sprites[0][..., 3:]).all(), 'premultiplied, so no blue rim'
 shade = cut_clouds(sheet([(100, 60, 500, 300)], (150, 170, 205)))[0]
 assert shade[shade.shape[0] // 2, shade.shape[1] // 2, 3] > 250, 'grey-blue shade inside a cloud is not see-through'
+for gold in ((250, 215, 180), (205, 150, 130)):   # soft-edged sunset clouds, bright and shaded
+    puff = cut_clouds(sheet([(100, 80, 500, 280)], gold).filter(ImageFilter.GaussianBlur(5)))[0].astype(float)
+    rim = (puff[..., 3] > 25) & (puff[..., 3] < 230); own = puff[rim][:, :3] / puff[rim][:, 3:] * 255
+    assert rim.sum() > 500 and (np.abs(own - gold) < 14).all(), f'the rim keeps the cloud colour, no blue fringe: {np.abs(own - gold).max()}'
 glow = np.asarray(near_sheet).astype(int); glow[60:-60, 60:-60] += 15
 assert len(cut_clouds(Image.fromarray(np.uint8(glow.clip(0, 255))))) == 3, 'a slightly uneven backdrop is not a veil of cloud'
 try: cut_clouds(Image.new('RGB', (640, 360), BLUE)); assert False, 'a sheet without clouds must raise'

@@ -175,11 +175,15 @@ def cut_clouds(sheet):
     a=np.asarray(sheet.convert('RGB'),np.float32); h,w=a.shape[:2]
     bg=np.median(np.concatenate([a[:8].reshape(-1,3),a[-8:].reshape(-1,3)]),0)
     if bg[2]-bg[0]<120: raise ValueError('cloud sheet needs a flat, strongly blue backdrop')
-    al=np.clip((a[...,0]-bg[0]-16)/(130-bg[0]),0,1)                     # clouds have red, the backdrop has almost none
-    grey=1-np.clip((a[...,2]-a[...,0]-85)/(bg[2]-bg[0]-85),0,1)        # shaded parts are far less blue than the backdrop
+    blue=a[...,2]-a[...,0]; full=bg[2]-bg[0]
+    body=np.asarray(Image.fromarray(np.uint8((blue<85)*255)).filter(ImageFilter.MinFilter(2*max(1,w//130)+1)))>0   # well inside the clouds
+    own=min(60,np.percentile(blue[body],75)+4) if body.any() else 30   # how blue these clouds are themselves: white ones a little, sunset ones not
+    mix=np.clip((blue-own)/(full-own),0,1)                             # share of backdrop in each pixel, taken out below so no blue fringe is left
+    cover=1-mix; grey=np.clip((full-blue)/(full-85),0,1)
     soft=np.asarray(Image.fromarray(np.uint8(grey*255)).filter(ImageFilter.GaussianBlur(w/84)),np.float32)/255
-    al=np.maximum(al,grey*np.clip((soft-.55)/.4,0,1))[...,None]        # solid inside, feathery only at the rim
-    rgba=np.dstack([np.clip(a-(1-al)*bg,0,255*al),al*255]).round().astype(np.uint8)
+    al=np.maximum(np.clip((cover-.07)/.9,0,1),grey*np.clip((soft-.55)/.4,0,1))[...,None]   # solid inside, feathery only at the rim
+    pure=np.clip((a-mix[...,None]*bg)/np.maximum(cover,.05)[...,None],0,255)
+    rgba=np.dstack([pure*al,al*255]).round().astype(np.uint8)
     # Label on a small, widened mask so loose wisps stay with their cloud.
     q=4; small=Image.fromarray(np.uint8((rgba[...,3]>12)*255)).resize((w//q,h//q),Image.Resampling.BOX).point(lambda v:255*(v>60)).filter(ImageFilter.MaxFilter(5))
     sprites=[]
