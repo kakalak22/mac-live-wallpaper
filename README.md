@@ -16,8 +16,11 @@ App đọc video từ một thư mục, mặc định là `~/Movies/LiveWallpape
 
 **Cửa sổ Thư viện hình nền** hiện các video dưới dạng lưới ảnh xem trước. Bấm vào ảnh để đổi hình nền, video đang dùng có viền xanh. Mở cửa sổ bằng mục "Mở thư viện…" (⌘L) trên menu, hoặc mở lại app từ Spotlight/Launchpad. Cách thứ hai dùng được cả khi icon trên thanh menu bị tai thỏ che.
 
+**Chọn nhanh** (⌃⌥W, dùng được khi đang ở app khác): gõ vài chữ trong tên (không cần dấu), dùng phím mũi tên rồi Enter để đổi hình nền. Esc hoặc bấm ra ngoài để đóng.
+
 Menu trên thanh menu (icon ▶︎):
 
+- **Chọn nhanh…** (⌃⌥W)
 - **Mở thư viện…** (⌘L)
 - **Danh sách video**: bấm tên video để đổi hình nền, video đang phát có dấu tích. Nếu file chưa phát được (đang ghi dở, bị hỏng), máy kêu bíp và giữ nguyên video cũ.
 - **Mở thư mục** / **Chọn thư mục…**

@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Carbon.HIToolbox
 import IOKit.ps
 import LiveWallpaperCore
 import ServiceManagement
@@ -18,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var watcher: FolderWatcher?
     private let library = LibraryModel()
     private var libraryWindow: NSWindow?
+    private var launcher: LauncherPanel?
+    private var launcherKey: HotKey?
     private var currentStill: URL?
     private var libraryFolder: URL {
         get { UserDefaults.standard.string(forKey: "libraryFolder").map { URL(fileURLWithPath: $0) } ?? VideoLibrary.defaultFolder }
@@ -36,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         library.onOpenFolder = { [weak self] in self?.openFolder() }
         library.onChooseFolder = { [weak self] in self?.chooseFolder() }
         statusItem.menu = menu
+        launcherKey = HotKey(keyCode: kVK_ANSI_W, modifiers: controlKey | optionKey) { [weak self] in self?.toggleLauncher() }
         watchLibrary()
 
         rebuildWindows()
@@ -81,6 +85,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rebuildMenu()
         NSApp.activate(ignoringOtherApps: true)
         libraryWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func toggleLauncher() {
+        if let launcher, launcher.isVisible { return launcher.close() }
+        rebuildMenu() // refreshes the video list
+        launcher = LauncherPanel(library: library)
+        launcher?.makeKeyAndOrderFront(nil)
     }
 
     /// One borderless window per screen, at desktop level: below Finder's icons, above nothing.
@@ -167,6 +178,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         library.videos = videos
         library.current = current
         library.folder = libraryFolder
+        let quick = NSMenuItem(title: "Chọn nhanh…", action: #selector(toggleLauncher), keyEquivalent: launcherKey == nil ? "" : "w")
+        quick.keyEquivalentModifierMask = [.control, .option]
+        menu.addItem(quick)
         menu.addItem(NSMenuItem(title: "Mở thư viện…", action: #selector(showLibrary), keyEquivalent: "l"))
         menu.addItem(.separator())
         if videos.isEmpty { menu.addItem(NSMenuItem(title: "(Thư mục trống)", action: nil, keyEquivalent: "")) }

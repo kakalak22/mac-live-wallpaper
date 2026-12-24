@@ -17,6 +17,18 @@ public enum VideoLibrary {
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
+    /// Videos whose name contains every word of `query`, ignoring case and accents ("dem mua" finds "Đêm mưa").
+    public static func search(_ videos: [URL], for query: String) -> [URL] {
+        func plain(_ s: String) -> String {
+            s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).replacingOccurrences(of: "đ", with: "d")
+        }
+        let words = plain(query).split(separator: " ")
+        return videos.filter { url in
+            let name = plain(url.deletingPathExtension().lastPathComponent)
+            return words.allSatisfy { name.contains($0) }
+        }
+    }
+
     /// Still frame at 1 s (or mid-video if shorter; first frames are often black), at most `maxPixelWidth` wide.
     /// Nil for unreadable files.
     public static func thumbnail(for url: URL, maxPixelWidth: CGFloat) async -> CGImage? {

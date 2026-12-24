@@ -25,6 +25,11 @@ for name in ["rooftop 10.mp4", "rooftop 2.mp4", "Đêm mưa.mov", ".DS_Store", "
 check(VideoLibrary.videos(in: dir).map(\.lastPathComponent) == ["Đêm mưa.mov", "rooftop 2.mp4", "rooftop 10.mp4"],
       "scan: filter + natural sort, got \(VideoLibrary.videos(in: dir).map(\.lastPathComponent))")
 check(VideoLibrary.videos(in: dir.appendingPathComponent("missing")) == [], "scan: missing folder -> []")
+let names = ["girl-cel-swordswoman.mp4", "girl-rainy-window.mp4", "Đêm mưa.mov"].map { dir.appendingPathComponent($0) }
+check(VideoLibrary.search(names, for: "") == names, "search: empty query -> all")
+check(VideoLibrary.search(names, for: " GIRL  cel") == [names[0]], "search: every word, any case")
+check(VideoLibrary.search(names, for: "dem mua") == [names[2]] && VideoLibrary.search(names, for: "đêm") == [names[2]], "search: accents optional")
+check(VideoLibrary.search(names, for: "mp4") == [], "search: ignores the extension")
 let garbage = dir.appendingPathComponent("garbage.mp4")
 fm.createFile(atPath: garbage.path, contents: Data((0..<4096).map { _ in UInt8.random(in: 0...255) }))
 var playable: Bool?

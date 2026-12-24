@@ -52,9 +52,10 @@ struct LibraryView: View {
     }
 }
 
-private struct ThumbnailCell: View {
+struct ThumbnailCell: View {
     let url: URL
     let isCurrent: Bool
+    private static let cache = NSCache<NSString, CGImage>() // so the launcher opens with its pictures ready
     @State private var image: CGImage?
 
     var body: some View {
@@ -76,7 +77,12 @@ private struct ThumbnailCell: View {
         }
         .contentShape(Rectangle())
         .accessibilityLabel(url.lastPathComponent + (isCurrent ? ", đang dùng" : ""))
-        // shortcut: no thumbnail cache, frames are regenerated when cells scroll back in; add an NSCache if libraries get large.
-        .task(id: url) { image = await VideoLibrary.thumbnail(for: url, maxPixelWidth: 480) }
+        .task(id: url) {
+            let modified = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+            let key = "\(url.path)|\(modified.timeIntervalSince1970)" as NSString // a replaced video needs a new picture
+            if let cached = Self.cache.object(forKey: key) { image = cached; return }
+            image = await VideoLibrary.thumbnail(for: url, maxPixelWidth: 480)
+            if let image { Self.cache.setObject(image, forKey: key) }
+        }
     }
 }
