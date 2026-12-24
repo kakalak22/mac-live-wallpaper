@@ -73,7 +73,8 @@ Work only inside the capture output directory. Do not modify repository files.
    If you use \`fireflies\`: write \`firefly-mask.png\` the same way, white over grass, bushes and bank vegetation near the
    viewer (not sky, roofs, lanterns or water).
    If you use \`clouds\`: write \`cloud-mask.png\` the same way, white over the open sky right down to the skyline, black over
-   everything else. It may be rough around leaves and grass tips: the renderer removes what is not sky-coloured.
+   everything else. It may be rough around leaves, hair and grass tips: the renderer removes what is not sky-coloured, so let white
+   overlap those edges by a few pixels (a black margin leaves a blue halo). Keep blue or pale things, like clothes, fully black.
 3. From inside the capture directory (so its \`work/\` folder lands there), run:
    \`python3 <worktree>/scripts/render_wallpaper.py source.png $name.mp4 --preview --effects <list> --horizon <h>\`
    (add \`--water-mask water-mask.png\` when using water), then look at \`work/water-mask-overlay.jpg\` (red = may ripple)
@@ -111,7 +112,9 @@ Work only inside the capture output directory. Do not modify repository files.
   grass/bushes only.
 - If clouds are used: loop-validation.json has a \`cloud_mask\`, and in cloud-mask-overlay.jpg the cyan area covers
   open sky only (no trees, mountains, roofs, wires, sun or moon). source.png has no clouds of its own. In the contact sheet the
-  clouds form one connected sky painted in the scene's own style and light, with no blue rims or cut-off edges.
+  clouds form one connected sky painted in the scene's own style and light, with no blue rims.
+  Clouds drift, so in the contact sheet they normally run out of the frame at the top and sides; that is not a defect.
+  Only cloud-a.png and cloud-b.png themselves must have plain backdrop along all four borders.
 EOF
 
 py="$workflow/.venv/bin/python"; [[ -x "$py" ]] || py=python3
